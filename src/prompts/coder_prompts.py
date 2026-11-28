@@ -20,11 +20,12 @@ def get_coder_prompt(
     if profile_photo_filename is None:
         profile_photo_filename = get_default_profile_photo(strategy)
 
-    return f"""You are an expert LaTeX programmer.
+    return rf"""You are an expert LaTeX programmer.
 Based on the following experience points and the Reasoner's blueprint, generate a COMPLETE,
 professional, and compilable LaTeX {doc_type_clean}.
-You must include the document class (e.g., \\documentclass{{article}}),
-preamble, and \\begin{{document}} ... \\end{{document}}.
+You must include the document class (e.g., \documentclass{{article}}),
+preamble, and \begin{{document}} ... \end{{document}}.
+Always include PDF metadata sanitization in the preamble (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{{}}\fi`, and `\hypersetup{{pdftitle={{...}}, pdfauthor={{...}}, pdfcreator={{}}, pdfproducer={{}}}}` immediately after loading `hyperref`).
 Generate ONLY valid LaTeX code without any markdown formatting or explanations.
 
 Profile Photo Asset (use ONLY when the active strategy requires a photo): {profile_photo_filename}

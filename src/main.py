@@ -16,6 +16,7 @@ from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
 from src.config import Config
 from src.db.client import DatabaseClient
+from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.pdf_compiler import PDFCompiler
 
 
@@ -112,6 +113,10 @@ def main():
         print("❌ Error: No professional data found in the database. Cannot proceed.")
         sys.exit(1)
 
+    sanitized_professional_data = sanitize_professional_data(
+        professional_data, strategy
+    )
+
     target_role = (
         f"{role.replace('-', ' ').title()} at {company.title()} in {country.title()}"
     )
@@ -119,7 +124,7 @@ def main():
     reasoner = ReasonerAgent()
     filtered_content = reasoner.analyze_and_filter(
         job_description=target_role,
-        professional_data=professional_data,
+        professional_data=sanitized_professional_data,
         strategy=strategy,
         document_type=document_type,
     )

@@ -1,17 +1,75 @@
 """
 PDF Compiler Module
 
-This module provides the PDFCompiler class to clean and compile LaTeX code into PDFs.
+This module provides the PDFCompiler class and metadata sanitization helper
+to clean, strip PDF metadata from, and compile LaTeX code into PDFs.
 """
 
 import datetime
 import os
+import re
 import subprocess
+
+_HYPERSAFE_HOOK = (
+    r"\AtBeginDocument{\ifdefined\hypersetup"
+    r"\hypersetup{pdfcreator={},pdfproducer={}}\fi}"
+)
+
+_METADATA_DIRECTIVES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (r"\pdfinfoomitdate=1", re.compile(r"\\pdfinfoomitdate\s*=\s*1\b")),
+    (r"\pdfsuppressptexinfo=-1", re.compile(r"\\pdfsuppressptexinfo\s*=\s*-1\b")),
+    (
+        r"\ifdefined\pdftrailerid\pdftrailerid{}\fi",
+        re.compile(r"\\pdftrailerid\s*\{\s*\}"),
+    ),
+)
+
+_PDFCREATOR_CLEARED_RE = re.compile(r"pdfcreator\s*=\s*\{\s*\}")
+_PDFPRODUCER_CLEARED_RE = re.compile(r"pdfproducer\s*=\s*\{\s*\}")
+
+
+def strip_latex_metadata(latex_code: str) -> str:
+    """
+    Idempotently ensures deterministic PDF metadata sanitization directives
+    appear immediately before `\\begin{document}` without duplicating commands
+    already present in the preamble.
+    """
+    begin_doc_marker = r"\begin{document}"
+    marker_idx = latex_code.find(begin_doc_marker)
+
+    if marker_idx != -1:
+        preamble = latex_code[:marker_idx]
+        body = latex_code[marker_idx:]
+    else:
+        preamble = latex_code
+        body = ""
+
+    missing_lines: list[str] = []
+    for directive, pattern in _METADATA_DIRECTIVES:
+        if not pattern.search(preamble):
+            missing_lines.append(directive)
+
+    has_creator_cleared = bool(_PDFCREATOR_CLEARED_RE.search(preamble))
+    has_producer_cleared = bool(_PDFPRODUCER_CLEARED_RE.search(preamble))
+    if not (has_creator_cleared and has_producer_cleared):
+        missing_lines.append(_HYPERSAFE_HOOK)
+
+    if not missing_lines:
+        return latex_code
+
+    injection = "\n".join(missing_lines)
+
+    if marker_idx != -1:
+        separator = "" if (not preamble or preamble.endswith("\n")) else "\n"
+        return f"{preamble}{separator}{injection}\n{body}"
+
+    return f"{injection}\n{latex_code}"
 
 
 class PDFCompiler:
     """
-    Handles cleaning of LLM-generated LaTeX code and compiling it into a PDF using pdflatex.
+    Handles cleaning of LLM-generated LaTeX code, metadata stripping,
+    and compiling it into a PDF using pdflatex.
     """
 
     def __init__(self, output_dir: str = "output"):
@@ -31,6 +89,10 @@ class PDFCompiler:
 
         return code.strip()
 
+    def strip_latex_metadata(self, latex_code: str) -> str:
+        """Delegates to module-level `strip_latex_metadata`."""
+        return strip_latex_metadata(latex_code)
+
     def compile(
         self,
         latex_code: str,
@@ -41,10 +103,10 @@ class PDFCompiler:
         country: str = "country",
     ) -> str:
         """
-        Saves the LaTeX code to a .tex file and compiles it into a PDF.
+        Saves the sanitized LaTeX code to a .tex file and compiles it into a PDF.
         Returns the path to the generated PDF on success, or an empty string on failure.
         """
-        clean_code = self.clean_latex_code(latex_code)
+        clean_code = self.strip_latex_metadata(self.clean_latex_code(latex_code))
 
         # Determine folder and file names based on Cloudinary spec
         folder_type = "resumes" if document_type == "resume" else "cover-letters"
