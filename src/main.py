@@ -39,7 +39,7 @@ def main():
         "language",
         nargs="?",
         default="en",
-        help="The target language code (e.g., en, fr, pt)",
+        help="The target language code (e.g., en, fr, pt-br)",
     )
 
     # Target-specific parameters
@@ -114,7 +114,7 @@ def main():
         sys.exit(1)
 
     sanitized_professional_data = sanitize_professional_data(
-        professional_data, strategy
+        professional_data, strategy, target_language=language
     )
 
     target_role = (

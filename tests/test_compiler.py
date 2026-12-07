@@ -3,13 +3,17 @@ Unit tests for pre-LLM data sanitization and PDF metadata stripping.
 """
 
 import copy
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.pdf_compiler import PDFCompiler, strip_latex_metadata
+from src.utils.skill_sorter import (
+    sort_skills,
+    sort_spoken_languages,
+)
 
 
 class TestDataSanitizer(unittest.TestCase):
@@ -255,6 +259,331 @@ class TestPDFMetadataSanitization(unittest.TestCase):
                 r"\hypersetup{pdfcreator={},pdfproducer={}}\fi}",
                 written_tex,
             )
+
+
+class TestSkillAndLanguageSorting(unittest.TestCase):
+    """Test cases for target-language NFKD alphabetical sorting of skills and languages."""
+
+    def setUp(self):
+        self.core_competencies = [
+            {
+                "_id": "skill-rdb",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Relational Databases",
+                    "fr": "Bases de données relationnelles",
+                    "pt-br": "Bancos de Dados Relacionais",
+                },
+            },
+            {
+                "_id": "skill-arch",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Systems Architecture",
+                    "fr": "Architecture de systèmes",
+                    "pt-br": "Arquitetura de Sistemas",
+                },
+            },
+            {
+                "_id": "skill-ml",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Machine Learning",
+                    "fr": "Apprentissage automatique",
+                    "pt-br": "Aprendizado de Máquina",
+                },
+            },
+            {
+                "_id": "skill-la",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Linear Algebra",
+                    "fr": "Algèbre linéaire",
+                    "pt-br": "Álgebra Linear",
+                },
+            },
+            {
+                "_id": "skill-elec",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Digital Electronics",
+                    "fr": "Électronique numérique",
+                    "pt-br": "Eletrônica Digital",
+                },
+            },
+            {
+                "_id": "skill-se",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Software Engineering",
+                    "fr": "Génie logiciel",
+                    "pt-br": "Engenharia de Software",
+                },
+            },
+            {
+                "_id": "skill-da",
+                "category": "Hard Skill",
+                "subCategory": "Core Competencies",
+                "name": {
+                    "en": "Data Analysis",
+                    "fr": "Analyse de données",
+                    "pt-br": "Análise de Dados",
+                },
+            },
+        ]
+        self.spoken_languages = [
+            {
+                "language": {
+                    "en": "Portuguese",
+                    "fr": "portugais",
+                    "pt-br": "Português",
+                },
+                "level": {"en": "Native", "fr": "Langue maternelle", "pt-br": "Nativo"},
+            },
+            {
+                "language": {
+                    "en": "English",
+                    "fr": "anglais",
+                    "pt-br": "Inglês",
+                },
+                "level": {"en": "C2", "fr": "C2", "pt-br": "C2"},
+            },
+            {
+                "language": {
+                    "en": "French",
+                    "fr": "français",
+                    "pt-br": "Francês",
+                },
+                "level": {"en": "C1", "fr": "C1", "pt-br": "C1"},
+            },
+        ]
+
+    def test_programming_languages_ordering_across_locales(self):
+        """Verify C, C#, C++ ordering across EN, FR, and PT-BR."""
+        prog_skills = [
+            {
+                "_id": "lang-cpp",
+                "category": "Hard Skill",
+                "subCategory": "Languages",
+                "name": {"en": "C++", "fr": "C++", "pt-br": "C++"},
+            },
+            {
+                "_id": "lang-py",
+                "category": "Hard Skill",
+                "subCategory": "Languages",
+                "name": {"en": "Python", "fr": "Python", "pt-br": "Python"},
+            },
+            {
+                "_id": "lang-cs",
+                "category": "Hard Skill",
+                "subCategory": "Languages",
+                "name": {"en": "C#", "fr": "C#", "pt-br": "C#"},
+            },
+            {
+                "_id": "lang-c",
+                "category": "Hard Skill",
+                "subCategory": "Languages",
+                "name": {"en": "C", "fr": "C", "pt-br": "C"},
+            },
+        ]
+        for lang in ("en", "fr", "pt-br"):
+            ordered = [s["name"][lang] for s in sort_skills(prog_skills, lang)]
+            self.assertEqual(ordered, ["C", "C#", "C++", "Python"])
+
+    def test_spoken_languages_target_language_sorting_and_diacritics(self):
+        """Verify spoken languages sort alphabetically in EN, FR, and PT-BR."""
+        en_ordered = [
+            item["language"]["en"]
+            for item in sort_spoken_languages(self.spoken_languages, "en")
+        ]
+        self.assertEqual(en_ordered, ["English", "French", "Portuguese"])
+
+        fr_ordered = [
+            item["language"]["fr"]
+            for item in sort_spoken_languages(self.spoken_languages, "fr")
+        ]
+        self.assertEqual(fr_ordered, ["anglais", "français", "portugais"])
+
+        for pt_code in ("pt-br", "pt"):
+            pt_ordered = [
+                item["language"]["pt-br"]
+                for item in sort_spoken_languages(self.spoken_languages, pt_code)
+            ]
+            self.assertEqual(pt_ordered, ["Francês", "Inglês", "Português"])
+
+        diacritic_languages = [
+            {"language": {"pt-br": "Árabe"}},
+            {"language": {"pt-br": "Espanhol"}},
+            {"language": {"pt-br": "Alemão"}},
+            {"language": {"pt-br": "Francês"}},
+        ]
+        self.assertEqual(
+            [
+                item["language"]["pt-br"]
+                for item in sort_spoken_languages(diacritic_languages, "pt-br")
+            ],
+            ["Alemão", "Árabe", "Espanhol", "Francês"],
+        )
+
+    def test_core_competencies_target_language_sorting_with_diacritics(self):
+        """Verify skills sort by localized name with accent-aware NFKD collation."""
+        en_names = [
+            s["name"]["en"] for s in sort_skills(self.core_competencies, "en")
+        ]
+        self.assertEqual(
+            en_names,
+            [
+                "Data Analysis",
+                "Digital Electronics",
+                "Linear Algebra",
+                "Machine Learning",
+                "Relational Databases",
+                "Software Engineering",
+                "Systems Architecture",
+            ],
+        )
+
+        fr_names = [
+            s["name"]["fr"] for s in sort_skills(self.core_competencies, "fr")
+        ]
+        self.assertEqual(
+            fr_names,
+            [
+                "Algèbre linéaire",
+                "Analyse de données",
+                "Apprentissage automatique",
+                "Architecture de systèmes",
+                "Bases de données relationnelles",
+                "Électronique numérique",
+                "Génie logiciel",
+            ],
+        )
+
+        pt_names = [
+            s["name"]["pt-br"] for s in sort_skills(self.core_competencies, "pt-br")
+        ]
+        self.assertEqual(
+            pt_names,
+            [
+                "Álgebra Linear",
+                "Análise de Dados",
+                "Aprendizado de Máquina",
+                "Arquitetura de Sistemas",
+                "Bancos de Dados Relacionais",
+                "Eletrônica Digital",
+                "Engenharia de Software",
+            ],
+        )
+
+        # Verify French ligature handling ('Œ' -> 'oe')
+        ligature_skills = [
+            {"name": {"fr": "Optimisation"}},
+            {"name": {"fr": "Œuvre ouverte"}},
+            {"name": {"fr": "Objet distribué"}},
+        ]
+        self.assertEqual(
+            [s["name"]["fr"] for s in sort_skills(ligature_skills, "fr")],
+            ["Objet distribué", "Œuvre ouverte", "Optimisation"],
+        )
+
+    def test_sanitize_sorts_skills_languages_and_tech_stack_refs_in_target_language(
+        self,
+    ):
+        """Verify pre-LLM sanitizer sorts skills, languages, and techStackRefs by locale."""
+        soft_skill_a = {
+            "_id": "skill-comm",
+            "category": "Soft Skill",
+            "subCategory": "Interpersonal",
+            "name": {
+                "en": "Teamwork",
+                "fr": "Travail d'équipe",
+                "pt-br": "Trabalho em Equipe",
+            },
+        }
+        soft_skill_b = {
+            "_id": "skill-lead",
+            "category": "Soft Skill",
+            "subCategory": "Interpersonal",
+            "name": {
+                "en": "Analytical Thinking",
+                "fr": "Esprit d'analyse",
+                "pt-br": "Análise Crítica",
+            },
+        }
+        payload = {
+            "_id": "prof-1",
+            "contact": {"email": "contact@pllima.com", "phone": "+33 6 00 00 00 00"},
+            "skills": [
+                soft_skill_a,
+                self.core_competencies[0],  # Relational Databases
+                self.core_competencies[1],  # Systems Architecture
+                self.core_competencies[2],  # Machine Learning
+                soft_skill_b,
+            ],
+            "languages": copy.deepcopy(self.spoken_languages),
+            "experiences": [
+                {
+                    "title": {"en": "Engineer"},
+                    "techStackRefs": [
+                        "skill-comm",
+                        "skill-rdb",
+                        "skill-arch",
+                        "skill-lead",
+                        "skill-ml",
+                    ],
+                }
+            ],
+            "projects": [
+                {
+                    "name": {"en": "Platform"},
+                    "techStackRefs": ["skill-rdb", "skill-arch", "skill-ml"],
+                }
+            ],
+        }
+        original_snapshot = copy.deepcopy(payload)
+
+        sanitized_fr = sanitize_professional_data(
+            payload, "master_cv", target_language="fr"
+        )
+        self.assertEqual(payload, original_snapshot)
+
+        # Hard skills precede soft skills; sorted in French (not English)
+        self.assertEqual(
+            [s["_id"] for s in sanitized_fr["skills"]],
+            ["skill-ml", "skill-arch", "skill-rdb", "skill-lead", "skill-comm"],
+        )
+        self.assertEqual(
+            sanitized_fr["experiences"][0]["techStackRefs"],
+            ["skill-ml", "skill-arch", "skill-rdb", "skill-lead", "skill-comm"],
+        )
+        self.assertEqual(
+            sanitized_fr["projects"][0]["techStackRefs"],
+            ["skill-ml", "skill-arch", "skill-rdb"],
+        )
+        self.assertEqual(
+            [item["language"]["fr"] for item in sanitized_fr["languages"]],
+            ["anglais", "français", "portugais"],
+        )
+
+        # English order differs: Machine Learning < Relational Databases < Systems Architecture
+        sanitized_en = sanitize_professional_data(
+            payload, "generalist_online_resume", target_language="en"
+        )
+        self.assertNotIn("phone", sanitized_en["contact"])
+        self.assertEqual(
+            sanitized_en["projects"][0]["techStackRefs"],
+            ["skill-ml", "skill-rdb", "skill-arch"],
+        )
+        self.assertEqual(
+            [item["language"]["en"] for item in sanitized_en["languages"]],
+            ["English", "French", "Portuguese"],
+        )
 
 
 if __name__ == "__main__":

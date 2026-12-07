@@ -25,6 +25,7 @@ Based on the following experience points and the Reasoner's blueprint, generate 
 professional, and compilable LaTeX {doc_type_clean}.
 You must include the document class (e.g., \documentclass{{article}}),
 preamble, and \begin{{document}} ... \end{{document}}.
+Always render the candidate's full name in the document header in standard black (`\textbf{{...}}`) across all resume strategies (`master_cv`, `generalist_online_resume`, `targeted_resume`, `networking_resume`); NEVER apply `\color{{primary}}` or `\textcolor{{primary}}{{...}}` to the candidate's name (reserve `primary` exclusively for section headings, section rules, and the circular profile photo border).
 Always include PDF metadata sanitization in the preamble (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{{}}\fi`, and `\hypersetup{{pdftitle={{...}}, pdfauthor={{...}}, pdfcreator={{}}, pdfproducer={{}}}}` immediately after loading `hyperref`).
 Generate ONLY valid LaTeX code without any markdown formatting or explanations.
 

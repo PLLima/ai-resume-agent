@@ -2,10 +2,12 @@
 Privacy and data minimization helpers applied before LLM invocation.
 """
 
-from collections.abc import Callable
 import copy
 import re
+from collections.abc import Callable
 from typing import Any
+
+from src.utils.skill_sorter import sort_professional_skills_and_languages
 
 METROPOLITAN_LOCATION_BY_LANG: dict[str, str] = {
     "en": "Paris Area, France",
@@ -64,9 +66,14 @@ def _sanitize_localized_value(
 def sanitize_professional_data(
     professional_data: dict[str, Any],
     strategy: str,
+    target_language: str | None = None,
 ) -> dict[str, Any]:
     """
     Returns a deep copy of professional_data sanitized for the active strategy.
+
+    When `target_language` is provided, sorts `skills`, `languages`, and
+    experience/project `techStackRefs` in strict case-insensitive, accent-aware
+    alphabetical order in the target language across all strategies.
 
     For `generalist_online_resume` (public portfolio download):
     - Strips `contact["phone"]` so the LLM never receives the phone number.
@@ -76,9 +83,14 @@ def sanitize_professional_data(
       and `volunteering` at country level (`France` / `França`).
 
     For all other strategies (`master_cv`, `targeted_resume`, `networking_resume`),
-    returns an unmodified deep copy.
+    retains all contact and location fields intact.
     """
-    sanitized: dict[str, Any] = copy.deepcopy(professional_data)
+    if target_language:
+        sanitized: dict[str, Any] = sort_professional_skills_and_languages(
+            professional_data, target_language
+        )
+    else:
+        sanitized = copy.deepcopy(professional_data)
 
     if strategy != "generalist_online_resume":
         return sanitized

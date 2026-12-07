@@ -2,9 +2,9 @@
 Unit tests for prompt generators, strategy rules, and prompt-doc synchronization.
 """
 
-from pathlib import Path
 import re
 import unittest
+from pathlib import Path
 
 from src.prompts.coder_prompts import get_coder_prompt
 from src.prompts.reasoner_prompts import get_reasoner_prompt
@@ -110,12 +110,101 @@ class TestStrategyRules(unittest.TestCase):
             self.assertIn(r"\ifdefined\pdftrailerid\pdftrailerid{}\fi", rules)
             self.assertIn("pdfcreator={}, pdfproducer={}", rules)
 
+    def test_candidate_name_black_color_standardization(self):
+        """Verify candidate name is rendered in black (no primary color) across all strategies."""
+        resume_strategies = (
+            "master_cv",
+            "generalist_online_resume",
+            "targeted_resume",
+            "networking_resume",
+        )
+        for strategy in resume_strategies:
+            rules = get_strategy_rules(strategy)
+            self.assertIn(r"strictly in standard black (`\textbf{...}`)", rules)
+            self.assertIn(
+                r"NEVER apply `\color{primary}` or `\textcolor{primary}{...}` "
+                "to the candidate's name",
+                rules,
+            )
+            self.assertIn(
+                "reserve `primary` exclusively for section headings, section rules, "
+                "and the circular profile photo border",
+                rules,
+            )
+
+            coder_prompt = get_coder_prompt(
+                filtered_content="Candidate Content",
+                document_type="resume",
+                strategy=strategy,
+            )
+            self.assertIn(
+                r"Always render the candidate's full name in the document header "
+                r"in standard black (`\textbf{...}`)",
+                coder_prompt,
+            )
+            self.assertIn(
+                r"NEVER apply `\color{primary}` or `\textcolor{primary}{...}` "
+                "to the candidate's name",
+                coder_prompt,
+            )
+
+    def test_target_language_alphabetical_sorting_directives(self):
+        """Verify all 4 resume strategies enforce target-language alphabetical sorting."""
+        resume_strategies = (
+            "master_cv",
+            "targeted_resume",
+            "networking_resume",
+            "generalist_online_resume",
+        )
+        required_snippets = (
+            "strict case-insensitive alphabetical sorting IN THE TARGET LANGUAGE",
+            "AND the Spoken Languages list",
+            "`C, C#, C++`",
+            "`English, French, Portuguese` (EN)",
+            "`anglais, français, portugais` (FR)",
+            "`Francês, Inglês, Português` (PT-BR)",
+            (
+                "`apprentissage automatique, architecture de systèmes, "
+                "bases de données relationnelles, ...`"
+            ),
+            (
+                "`Aprendizado de Máquina, Arquitetura de Sistemas, "
+                "Bancos de Dados Relacionais, ...`"
+            ),
+        )
+        for strategy in resume_strategies:
+            rules = get_strategy_rules(strategy)
+            self.assertNotIn("based on their English translation", rules)
+            for snippet in required_snippets:
+                self.assertIn(snippet, rules)
+
+    def test_master_cv_anti_chronological_achievements(self):
+        """Verify master_cv Rule 8 includes achievements sorted by dateIssued descending."""
+        rules = get_strategy_rules("master_cv")
+        self.assertIn(
+            "Sort all `education`, `projects`, `experiences`, `volunteering`, "
+            "and `achievements` entries in strict anti-chronological order",
+            rules,
+        )
+        self.assertIn("newest `dateIssued` descending for `achievements`", rules)
+
+    def test_generalist_online_non_redundant_achievements(self):
+        """Verify generalist_online_resume Rule 2 enforces up to 3 non-redundant achievements."""
+        rules = get_strategy_rules("generalist_online_resume")
+        self.assertIn("up to 3 non-redundant achievements", rules)
+        self.assertIn(
+            "excluding awards already stated in Education's `resumeDescription`, "
+            "such as the BRAFITEC scholarship",
+            rules,
+        )
+
     def test_exact_sync_with_agent_system_prompts_doc(self):
         """Verify zero drift between agent-system-prompts.md and Python prompt constants."""
         if not PROMPTS_DOC_PATH.exists():
             self.skipTest("agent-system-prompts.md not available in environment.")
 
         doc_text = PROMPTS_DOC_PATH.read_text(encoding="utf-8")
+        self.assertIn("**Baseline Document Singleton Retention:**", doc_text)
         expected_blocks = {
             "strategy_rules_master_cv": MASTER_CV_STRATEGY.strip(),
             "strategy_rules_targeted_resume": TARGETED_RESUME_STRATEGY.strip(),
@@ -141,6 +230,20 @@ class TestStrategyRules(unittest.TestCase):
             .replace("{filtered_content}", "BLUEPRINT_CONTENT")
         )
         self.assertEqual(rendered_coder, expected_coder)
+
+        reasoner_template = _extract_xml_block(doc_text, "reasoner_base_prompt")
+        sample_prof = {"name": "Test"}
+        rendered_reasoner = get_reasoner_prompt(
+            job_description="JD_TEXT",
+            professional_data=sample_prof,
+            strategy="targeted_resume",
+        )
+        expected_reasoner = (
+            reasoner_template.replace("{job_description}", "JD_TEXT")
+            .replace("{strategy_rules}", TARGETED_RESUME_STRATEGY.strip(), 1)
+            .replace("{professional_data}", str(sample_prof))
+        )
+        self.assertEqual(rendered_reasoner, expected_reasoner)
 
 
 class TestPromptGenerators(unittest.TestCase):

@@ -12,21 +12,24 @@ The system uses two specialized models operating in sequence:
    Analyzes the target Job Description and cross-references it with your MongoDB career database to select the relevant experiences, skills, and projects. It outputs a structured blueprint tagging each entry as either `[TARGET MATCH]` or `[SECONDARY ENTRY]`, enforcing strategy-specific cardinality limits (e.g., Continental 1-flagship budgets).
 
 2. **The Coder (Qwen 2.5 Coder):**
-   Consumes the Reasoner's tagged blueprint and filtered JSON data to generate compilable LaTeX code based on dynamic strategy rules, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
+   Consumes the Reasoner's tagged blueprint and filtered JSON data to generate compilable LaTeX code based on dynamic strategy rules, standardized black candidate-name header styling, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
 
 ## 📑 5-Tier Document Ecosystem
 
 The architecture supports five distinct document strategies:
 
-1. **Master CV (`master_cv`):** Comprehensive reference containing all career data without omissions. Unconstrained by page limits; uses anti-chronological sorting, page-break controls (`\needspace`), and `ProfilePhoto.jpg`.
-2. **Targeted Resume (`targeted_resume`):** Strict 1-page ATS-optimized resume tailored to a job posting. Adheres to geographical standard budgets (Continental 1-flagship entry vs. Anglo-Saxon metric density) and defaults to `ProfilePhoto_light.jpg`.
-3. **Networking Resume (`networking_resume`):** Strict 1-page condensed resume designed for in-person events and career fairs. Employs modular en-dash summaries, single-bullet STAR descriptions (`briefDescription`), and excludes achievements to preserve vertical space.
-4. **Generalist Online Resume (`generalist_online_resume`):** Privacy-hardened, strict 1-page baseline for public portfolio downloads. Selects exactly 3 experiences and 3 projects with `briefDescription`, omits `contact.phone` at both the data-sanitization and prompt layers, restricts contact channels to public aliases (`contact@pllima.com`, website, LinkedIn, GitHub), generalizes locations to metropolitan/country granularity, and defaults to EXIF-stripped `ProfilePhoto_light.jpg`.
-5. **Cover Letter (`cover_letter`):** Tailored 1-page cover letter matching job requirements and company profile, with digital signature integration (`Signature.pdf`).
+1. **Master CV (`master_cv`):** Comprehensive reference containing all career data without omissions. Unconstrained by page limits; uses anti-chronological sorting (including `achievements` by `dateIssued` descending), page-break controls (`\needspace`), `ProfilePhoto.jpg`, and singleton-per-language retention in MongoDB (`en`, `fr`, `pt-br`).
+2. **Targeted Resume (`targeted_resume`):** Strict 1-page ATS-optimized resume tailored to a job posting. Adheres to geographical standard budgets (Continental 1-flagship entry vs. Anglo-Saxon metric density), defaults to `ProfilePhoto_light.jpg`, and persists append-only in MongoDB.
+3. **Networking Resume (`networking_resume`):** Strict 1-page condensed resume designed for in-person events and career fairs. Employs modular en-dash summaries, single-bullet STAR descriptions (`briefDescription`), excludes achievements to preserve vertical space, and persists append-only in MongoDB.
+4. **Generalist Online Resume (`generalist_online_resume`):** Privacy-hardened, strict 1-page baseline for public portfolio downloads. Selects exactly 3 experiences, 3 projects (rendered with `briefDescription`), and up to 3 non-redundant achievements (excluding awards already stated in Education's `resumeDescription`, such as the BRAFITEC scholarship); omits `contact.phone` at both the data-sanitization and prompt layers; restricts contact channels to public aliases (`contact@pllima.com`, website, LinkedIn, GitHub); generalizes locations to metropolitan/country granularity; defaults to EXIF-stripped `ProfilePhoto_light.jpg`; and enforces singleton-per-language retention in MongoDB (`en`, `fr`, `pt-br`).
+5. **Cover Letter (`cover_letter`):** Tailored 1-page cover letter matching job requirements and company profile, with digital signature integration (`Signature.pdf`) and append-only persistence in MongoDB.
 
 ## ✨ Features
 
 - **Privacy-First & Defense-in-Depth Sanitization:** Local execution via Ollama by default. For `generalist_online_resume`, `src/utils/data_sanitizer.py` strips `contact["phone"]` and generalizes granular French communes before the Reasoner or Coder ever sees the payload.
+- **Target-Language Alphabetical Sorting:** `src/utils/skill_sorter.py` and strategy directives enforce strict case-insensitive, accent-aware (NFKD) alphabetical sorting in the target language (`en`, `fr`, `pt-br`) across all skill categories, `techStackRefs`, and Spoken Languages.
+- **MongoDB Baseline Singleton Retention:** `src/db/client.py` guarantees strictly 1 `master_cv` and 1 `generalist_online_resume` per `(professionalId, targetLanguage)` by replacing prior modern (`templateUsed`) and legacy (`targetRole`) baseline records and logging or cleaning up superseded PDF URLs, while keeping `targeted_resume`, `networking_resume`, and `cover_letter` strictly append-only.
+- **Standardized Header Styling:** Across all resume strategies, the candidate's full name in the header is rendered strictly in standard black (`\textbf{...}`), reserving `primary` exclusively for section headings, section rules, and the circular profile photo border.
 - **Deterministic PDF Metadata Stripping:** `src/utils/pdf_compiler.py` (`strip_latex_metadata`) automatically and idempotently injects `\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, and `\AtBeginDocument{\ifdefined\hypersetup\hypersetup{pdfcreator={},pdfproducer={}}\fi}` before `\begin{document}` to prevent leaking build timestamps, OS details, filesystem paths, or TeX toolchain versions.
 - **Config-Driven Strategy:** AI models are decoupled from agent logic via the `BaseAgent` interface, allowing provider transitions (e.g., Ollama, Gemini) via `.env`. The prompt engine dynamically applies linguistic, typographical, and structural rules per document type and strategy.
 - **Configurable Photo Assets:** Strategy-aware profile image selection between high-resolution `ProfilePhoto.jpg` (archival/print) and compressed, EXIF-stripped `ProfilePhoto_light.jpg` (ATS portals and public web downloads).
@@ -84,6 +87,8 @@ The generated LaTeX source and compiled PDF are saved in a Cloudinary-compatible
 
 ### Running Tests
 ```bash
+python -m unittest discover -s tests -v
+# Or with pytest installed:
 pytest -v
 ```
 
