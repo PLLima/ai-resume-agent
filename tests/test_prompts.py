@@ -7,7 +7,7 @@ import re
 import unittest
 from pathlib import Path
 
-from src.prompts.coder_prompts import get_coder_prompt
+from src.prompts.coder_prompts import get_coder_prompt, get_coder_retry_prompt
 from src.prompts.reasoner_prompts import get_reasoner_prompt
 from src.prompts.strategy_rules import (
     COVER_LETTER_STRATEGY,
@@ -253,6 +253,31 @@ class TestStrategyRules(unittest.TestCase):
         )
         self.assertEqual(rendered_reasoner, expected_reasoner)
 
+        retry_template = _extract_xml_block(doc_text, "coder_retry_prompt")
+        rendered_retry = get_coder_retry_prompt(
+            broken_latex=r"\documentclass{article}",
+            error_feedback="Line 12: Undefined control sequence.",
+            document_type="resume",
+            strategy="targeted_resume",
+            target_language="fr",
+            page_count=2,
+        )
+        expected_page_note = (
+            "Current Compiled Page Count: 2 "
+            "(tighten vertical spacing or trim bullet length to fit strictly on 1 page "
+            "if required by the strategy)."
+        )
+        expected_retry = (
+            retry_template.replace("{document_type}", "resume")
+            .replace("{target_language}", "French (fr)")
+            .replace("{profile_photo_filename}", "ProfilePhoto_light.jpg")
+            .replace("{page_note}", expected_page_note)
+            .replace("{error_feedback}", "Line 12: Undefined control sequence.")
+            .replace("{strategy_rules}", TARGETED_RESUME_STRATEGY.strip())
+            .replace("{broken_latex}", r"\documentclass{article}")
+        )
+        self.assertEqual(rendered_retry, expected_retry)
+
 
 class TestPromptGenerators(unittest.TestCase):
     """Test cases for Coder and Reasoner prompt construction."""
@@ -338,6 +363,21 @@ class TestPromptGenerators(unittest.TestCase):
             )
             self.assertIn(f"Target Language: {expected_label}", coder_prompt)
             self.assertIn(f"written strictly in {expected_label}", coder_prompt)
+
+    def test_coder_retry_prompt_includes_feedback_and_page_context(self):
+        """Verify retry prompt includes compiler errors, page note, and black-name rule."""
+        prompt = get_coder_retry_prompt(
+            broken_latex=r"\documentclass{article}\begin{document}\bad\end{document}",
+            error_feedback="Line 1: Undefined control sequence \\bad",
+            document_type="resume",
+            strategy="networking_resume",
+            target_language="en",
+            page_count=None,
+        )
+        self.assertIn("Line 1: Undefined control sequence \\bad", prompt)
+        self.assertIn("Current Compiled Page Count: unknown", prompt)
+        self.assertIn("ProfilePhoto.jpg", prompt)
+        self.assertIn(r"standard black (`\textbf{...}`)", prompt)
 
 
 if __name__ == "__main__":

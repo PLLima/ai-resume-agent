@@ -4,12 +4,12 @@ Coder Agent module for generating LaTeX code.
 
 from src.agents.base import AgentFactory
 from src.config import Config
-from src.prompts.coder_prompts import get_coder_prompt
+from src.prompts.coder_prompts import get_coder_prompt, get_coder_retry_prompt
 
 
 class CoderAgent:
     """
-    Agent responsible for generating LaTeX code based on filtered professional data.
+    Agent responsible for generating and repairing LaTeX code based on filtered data.
     """
 
     def __init__(
@@ -68,3 +68,42 @@ class CoderAgent:
             )
 
         return final_latex
+
+    def fix_latex(
+        self,
+        broken_latex: str,
+        error_feedback: str,
+        document_type: str = "resume",
+        strategy: str = "targeted_resume",
+        profile_photo_filename: str | None = None,
+        target_language: str = "en",
+        page_count: int | None = None,
+        keep_alive: float | str | None = 0,
+    ) -> str:
+        """
+        Repairs LaTeX compilation errors or page-overflow issues using compiler feedback.
+        """
+        mode_label = "thinking ON" if self.think else "thinking OFF"
+        print(
+            f"🛠️ STARTING LATEX REPAIR: {self.model_name} ({mode_label})"
+        )
+
+        prompt = get_coder_retry_prompt(
+            broken_latex=broken_latex,
+            error_feedback=error_feedback,
+            document_type=document_type,
+            strategy=strategy,
+            profile_photo_filename=profile_photo_filename,
+            target_language=target_language,
+            page_count=page_count,
+        )
+
+        repaired_latex = self.llm.generate(
+            prompt=prompt,
+            model_name=self.model_name,
+            think=self.think,
+            keep_alive=keep_alive,
+        )
+
+        print(f"\n✅ {self.model_name} LaTeX repair completed.")
+        return repaired_latex

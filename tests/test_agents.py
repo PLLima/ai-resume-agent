@@ -2,7 +2,9 @@
 Unit tests for agent thinking controls, `<think>` stripping, and shared-model keep-alive.
 """
 
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from src.agents.base import OllamaAgent, strip_thinking_blocks
@@ -10,6 +12,7 @@ from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
 from src.config import Config
 from src.main import main as run_cli_main
+from src.utils.pdf_compiler import CompileResult
 
 
 class TestThinkingControlsAndAgents(unittest.TestCase):
@@ -98,6 +101,34 @@ class TestThinkingControlsAndAgents(unittest.TestCase):
             "Target Language: Brazilian Portuguese (pt-br)", call_kwargs["prompt"]
         )
 
+    @patch("src.agents.coder.AgentFactory.create_agent")
+    def test_coder_agent_fix_latex_forwards_feedback_and_think(self, mock_factory):
+        """Verify CoderAgent.fix_latex sends compiler feedback and page count."""
+        mock_llm = MagicMock()
+        mock_llm.generate.return_value = (
+            r"\documentclass{article}\begin{document}Fixed\end{document}"
+        )
+        mock_factory.return_value = mock_llm
+
+        agent = CoderAgent(model_name="qwen3.5:9b", think=False)
+        repaired = agent.fix_latex(
+            broken_latex=r"\documentclass{article}\begin{document}\oops\end{document}",
+            error_feedback="Line 1: Undefined control sequence \\oops",
+            strategy="targeted_resume",
+            target_language="fr",
+            page_count=2,
+            keep_alive=0,
+        )
+
+        self.assertIn("Fixed", repaired)
+        call_kwargs = mock_llm.generate.call_args.kwargs
+        self.assertEqual(call_kwargs["model_name"], "qwen3.5:9b")
+        self.assertIs(call_kwargs["think"], False)
+        self.assertEqual(call_kwargs["keep_alive"], 0)
+        self.assertIn("French (fr)", call_kwargs["prompt"])
+        self.assertIn("Current Compiled Page Count: 2", call_kwargs["prompt"])
+        self.assertIn("Undefined control sequence", call_kwargs["prompt"])
+
     @patch("src.main.PDFCompiler")
     @patch("src.main.CoderAgent")
     @patch("src.main.ReasonerAgent")
@@ -130,19 +161,52 @@ class TestThinkingControlsAndAgents(unittest.TestCase):
         mock_coder_cls.return_value = mock_coder
 
         mock_compiler = MagicMock()
-        mock_compiler.compile.return_value = "output/resumes/fr/doc.pdf"
+        mock_compiler.compile_detailed.return_value = CompileResult(
+            success=True,
+            pdf_path="output/resumes/fr/doc.pdf",
+            tex_path="output/resumes/fr/doc.tex",
+            sanitized_latex=r"\documentclass{article}",
+            log_output="",
+            diagnostics=(),
+            page_count=1,
+            page_overflow=False,
+        )
         mock_compiler_cls.return_value = mock_compiler
 
-        with patch("sys.argv", ["main.py", "resume", "fr", "--strategy", "master_cv"]):
-            run_cli_main()
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            jd_path = Path(tmp_dir) / "jd.txt"
+            jd_path.write_text("Seeking Embedded Linux Engineer (C/C++).", encoding="utf-8")
+            with patch(
+                "sys.argv",
+                [
+                    "main.py",
+                    "resume",
+                    "fr",
+                    "--strategy",
+                    "master_cv",
+                    "--jd-file",
+                    str(jd_path),
+                ],
+            ):
+                run_cli_main()
 
         reasoner_kwargs = mock_reasoner.analyze_and_filter.call_args.kwargs
         self.assertEqual(reasoner_kwargs["target_language"], "fr")
         self.assertEqual(reasoner_kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
+        self.assertIn(
+            "Seeking Embedded Linux Engineer (C/C++).",
+            reasoner_kwargs["job_description"],
+        )
 
         coder_kwargs = mock_coder.generate_latex.call_args.kwargs
         self.assertEqual(coder_kwargs["target_language"], "fr")
         self.assertEqual(coder_kwargs["keep_alive"], 0)
+
+        saved_doc = mock_db.save_resume.call_args.args[0]
+        self.assertEqual(
+            saved_doc["finalOutput"]["rawLatexCode"], r"\documentclass{article}"
+        )
+        self.assertEqual(saved_doc["finalOutput"]["latexPromptContext"], "Blueprint")
 
 
 if __name__ == "__main__":

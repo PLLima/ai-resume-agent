@@ -19,6 +19,25 @@ from src.db.client import DatabaseClient
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.pdf_compiler import PDFCompiler
 
+_DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
+    "networking_resume": "general-tech-in-person-networking",
+    "master_cv": "master-curriculum-vitae",
+    "generalist_online_resume": "generalist-software-engineer",
+}
+
+
+def _resolve_job_description(
+    target_role: str,
+    raw_jd: str | None,
+    jd_file: str | None,
+) -> str:
+    """Resolve full job description text from file/argument or fall back to target_role."""
+    jd_text = raw_jd
+    if jd_file:
+        with open(jd_file, encoding="utf-8") as jd_handle:
+            jd_text = jd_handle.read().strip()
+    return f"Target Context: {target_role}\n\n{jd_text}" if jd_text else target_role
+
 
 def main() -> None:
     """
@@ -69,6 +88,16 @@ def main() -> None:
         default=Config.DEFAULT_PROFILE_PHOTO,
         help="Profile photo asset filename (ProfilePhoto.jpg or ProfilePhoto_light.jpg)",
     )
+    parser.add_argument(
+        "--job-description",
+        default=None,
+        help="Full job description text to tailor the document against",
+    )
+    parser.add_argument(
+        "--jd-file",
+        default=None,
+        help="Path to a UTF-8 text or markdown file containing the job description",
+    )
 
     args = parser.parse_args()
     document_type: str = args.document_type
@@ -86,16 +115,9 @@ def main() -> None:
     }
     strategy: str = strategy_mapping.get(raw_strategy, raw_strategy)
 
-    role = args.role
-    if not role:
-        if strategy == "networking_resume":
-            role = "general-tech-in-person-networking"
-        elif strategy == "master_cv":
-            role = "master-curriculum-vitae"
-        elif strategy == "generalist_online_resume":
-            role = "generalist-software-engineer"
-        else:
-            role = "software-engineer-embedded-linux"
+    role = args.role or _DEFAULT_ROLE_BY_STRATEGY.get(
+        strategy, "software-engineer-embedded-linux"
+    )
 
     print(f"📄 Target Document Type: {document_type.replace('_', ' ').title()}")
     print(f"🌍 Target Language: {language.upper()}")
@@ -120,6 +142,9 @@ def main() -> None:
     target_role = (
         f"{role.replace('-', ' ').title()} at {company.title()} in {country.title()}"
     )
+    job_description = _resolve_job_description(
+        target_role, args.job_description, args.jd_file
+    )
 
     reasoner = ReasonerAgent()
     coder = CoderAgent()
@@ -127,7 +152,7 @@ def main() -> None:
     reasoner_keep_alive: float | str = Config.OLLAMA_KEEP_ALIVE if shared_model else 0
 
     filtered_content = reasoner.analyze_and_filter(
-        job_description=target_role,
+        job_description=job_description,
         professional_data=sanitized_professional_data,
         strategy=strategy,
         document_type=document_type,
@@ -145,17 +170,25 @@ def main() -> None:
     )
 
     compiler = PDFCompiler()
-    pdf_path = compiler.compile(
+    compile_result = compiler.compile_detailed(
         latex_output,
         document_type=document_type,
         language=language,
         role=role,
         company=company,
         country=country,
+        strategy=strategy,
     )
 
-    if pdf_path:
-        print(f"\n🎉 Pipeline execution successful! Document saved at: {pdf_path}")
+    if compile_result.pdf_path:
+        print(
+            f"\n🎉 Pipeline execution complete! Document saved at: {compile_result.pdf_path}"
+        )
+        if compile_result.page_overflow:
+            print(
+                f"⚠️ Page overflow detected: compiled {compile_result.page_count} pages "
+                f"for strict 1-page strategy '{strategy}'."
+            )
 
         metadata = {
             "professionalId": professional_data.get("_id"),
@@ -167,7 +200,11 @@ def main() -> None:
                 "targetCountry": country,
                 "templateUsed": strategy,
             },
-            "finalOutput": {"pdfUrl": pdf_path},
+            "finalOutput": {
+                "latexPromptContext": filtered_content,
+                "rawLatexCode": compile_result.sanitized_latex,
+                "pdfUrl": compile_result.pdf_path,
+            },
         }
 
         if document_type == "resume":

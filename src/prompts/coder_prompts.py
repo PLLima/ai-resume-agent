@@ -39,3 +39,48 @@ Profile Photo Asset (use ONLY when the active strategy requires a photo): {profi
 
 Reasoner's Blueprint & Experience points:
 {filtered_content}"""
+
+
+def get_coder_retry_prompt(
+    broken_latex: str,
+    error_feedback: str,
+    document_type: str = "resume",
+    strategy: str = "targeted_resume",
+    profile_photo_filename: str | None = None,
+    target_language: str = "en",
+    page_count: int | None = None,
+) -> str:
+    """
+    Returns the prompt used to repair LaTeX compile errors or page overflows.
+    """
+    doc_type_clean = document_type.replace("_", " ")
+    strategy_text = get_strategy_rules(strategy, document_type)
+    target_language_label = format_target_language(target_language)
+
+    if profile_photo_filename is None:
+        profile_photo_filename = get_default_profile_photo(strategy)
+
+    page_note = (
+        f"Current Compiled Page Count: {page_count} "
+        "(tighten vertical spacing or trim bullet length to fit strictly on 1 page if required by the strategy)."
+        if page_count is not None
+        else "Current Compiled Page Count: unknown (compilation failed before producing a valid PDF)."
+    )
+
+    return rf"""You are an expert LaTeX programmer repairing a generated LaTeX {doc_type_clean} written strictly in {target_language_label}.
+Fix every reported compilation error, layout problem, or user-requested correction below without inventing candidate facts or breaking the active strategy constraints.
+Always keep the candidate's full name in standard black (`\textbf{{...}}`) and preserve all PDF metadata sanitization directives (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{{}}\fi`, and `\hypersetup{{...pdfcreator={{}}, pdfproducer={{}}}}`).
+Generate ONLY complete, valid, compilable LaTeX code without any markdown formatting or explanations.
+
+Target Language: {target_language_label}
+Profile Photo Asset (use ONLY when the active strategy requires a photo): {profile_photo_filename}
+{page_note}
+
+Feedback & Compiler Errors to Fix:
+{error_feedback}
+
+Active Strategy Rules:
+{strategy_text}
+
+Current LaTeX Source to Repair:
+{broken_latex}"""

@@ -12,7 +12,14 @@ from src.utils.data_sanitizer import (
     prune_non_target_languages,
     sanitize_professional_data,
 )
-from src.utils.pdf_compiler import PDFCompiler, strip_latex_metadata
+from src.utils.pdf_compiler import (
+    LatexDiagnostic,
+    PDFCompiler,
+    get_pdf_page_count,
+    is_single_page_strategy,
+    parse_pdflatex_diagnostics,
+    strip_latex_metadata,
+)
 from src.utils.skill_sorter import (
     sort_skills,
     sort_spoken_languages,
@@ -332,6 +339,101 @@ class TestPDFMetadataSanitization(unittest.TestCase):
         self.assertNotIn("plan the LaTeX margins", cleaned)
         self.assertTrue(cleaned.startswith(r"\documentclass{article}"))
         self.assertTrue(cleaned.endswith(r"\end{document}"))
+
+    def test_parse_pdflatex_diagnostics_extracts_errors_and_line_numbers(self):
+        """Verify standard TeX `!` errors and file:line errors are parsed cleanly."""
+        sample_log = (
+            "This is pdfTeX, Version 3.141592653\n"
+            "! Undefined control sequence.\n"
+            "l.42 \\badmacro{foo}\n"
+            "                  bar\n"
+            "! LaTeX Error: Environment foo undefined.\n"
+            "l.55 \\begin{foo}\n"
+            "./resume.tex:77: Missing $ inserted.\n"
+        )
+        diagnostics = parse_pdflatex_diagnostics(sample_log)
+        self.assertEqual(
+            diagnostics,
+            [
+                LatexDiagnostic(
+                    message="Undefined control sequence.",
+                    line=42,
+                    severity="error",
+                ),
+                LatexDiagnostic(
+                    message="LaTeX Error: Environment foo undefined.",
+                    line=55,
+                    severity="error",
+                ),
+                LatexDiagnostic(
+                    message="Missing $ inserted.",
+                    line=77,
+                    severity="error",
+                ),
+            ],
+        )
+
+    def test_is_single_page_strategy_rules(self):
+        """Verify master_cv allows multiple pages while all other tiers cap at 1 page."""
+        self.assertFalse(is_single_page_strategy("master_cv", "resume"))
+        for strategy in (
+            "targeted_resume",
+            "networking_resume",
+            "generalist_online_resume",
+        ):
+            self.assertTrue(is_single_page_strategy(strategy, "resume"))
+        self.assertTrue(is_single_page_strategy("master_cv", "cover_letter"))
+
+    def test_compile_detailed_counts_pages_and_flags_overflow_with_real_pdflatex(self):
+        """Verify real pdflatex compilation reports page count and flags 1-page overflow."""
+        two_page_tex = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "Page 1 content.\n"
+            "\\newpage\n"
+            "Page 2 content.\n"
+            "\\end{document}\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            compiler = PDFCompiler(output_dir=tmp_dir)
+            targeted_result = compiler.compile_detailed(
+                two_page_tex,
+                document_type="resume",
+                language="en",
+                strategy="targeted_resume",
+            )
+            self.assertTrue(targeted_result.success)
+            self.assertEqual(targeted_result.page_count, 2)
+            self.assertTrue(targeted_result.page_overflow)
+            self.assertEqual(targeted_result.diagnostics, ())
+            self.assertEqual(get_pdf_page_count(targeted_result.pdf_path), 2)
+
+            master_result = compiler.compile_detailed(
+                two_page_tex,
+                document_type="resume",
+                language="en",
+                strategy="master_cv",
+            )
+            self.assertTrue(master_result.success)
+            self.assertEqual(master_result.page_count, 2)
+            self.assertFalse(master_result.page_overflow)
+
+    def test_compile_detailed_handles_missing_pdflatex_gracefully(self):
+        """Verify missing pdflatex returns structured diagnostic without raising."""
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            compiler = PDFCompiler(output_dir=tmp_dir)
+            with patch(
+                "src.utils.pdf_compiler.subprocess.run",
+                side_effect=FileNotFoundError(),
+            ):
+                result = compiler.compile_detailed(
+                    r"\documentclass{article}\begin{document}Hi\end{document}",
+                    strategy="targeted_resume",
+                )
+            self.assertFalse(result.success)
+            self.assertEqual(result.pdf_path, "")
+            self.assertEqual(len(result.diagnostics), 1)
+            self.assertIn("pdflatex not found", result.diagnostics[0].message)
 
 
 class TestSkillAndLanguageSorting(unittest.TestCase):

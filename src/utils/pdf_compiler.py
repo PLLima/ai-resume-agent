@@ -1,14 +1,15 @@
 """
 PDF Compiler Module
 
-This module provides the PDFCompiler class and metadata sanitization helper
-to clean, strip PDF metadata from, and compile LaTeX code into PDFs.
+This module provides the PDFCompiler class, structured compile diagnostics,
+page-count verification, and metadata sanitization helpers for LaTeX PDFs.
 """
 
 import datetime
 import os
 import re
 import subprocess
+from dataclasses import dataclass
 
 from src.agents.base import strip_thinking_blocks
 
@@ -28,6 +29,122 @@ _METADATA_DIRECTIVES: tuple[tuple[str, re.Pattern[str]], ...] = (
 
 _PDFCREATOR_CLEARED_RE = re.compile(r"pdfcreator\s*=\s*\{\s*\}")
 _PDFPRODUCER_CLEARED_RE = re.compile(r"pdfproducer\s*=\s*\{\s*\}")
+_LINE_REF_RE = re.compile(r"^l\.(\d+)\b")
+_FILE_LINE_ERROR_RE = re.compile(r"^[^:\s][^:]*:(\d+):\s*(.+)$")
+_PDFINFO_PAGES_RE = re.compile(r"^Pages:\s*(\d+)\s*$", re.MULTILINE)
+_PDF_PAGE_OBJ_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
+
+
+@dataclass(frozen=True)
+class LatexDiagnostic:
+    """Represents a single parsed error or warning from pdflatex output."""
+
+    message: str
+    line: int | None = None
+    severity: str = "error"
+
+
+@dataclass(frozen=True)
+class CompileResult:
+    """Structured outcome of a LaTeX compilation attempt."""
+
+    success: bool
+    pdf_path: str
+    tex_path: str
+    sanitized_latex: str
+    log_output: str
+    diagnostics: tuple[LatexDiagnostic, ...]
+    page_count: int | None
+    page_overflow: bool
+
+
+def is_single_page_strategy(strategy: str, document_type: str = "resume") -> bool:
+    """Return True if the active strategy enforces a strict 1-page ceiling."""
+    if document_type == "cover_letter":
+        return True
+    return strategy != "master_cv"
+
+
+def parse_pdflatex_diagnostics(log_text: str) -> list[LatexDiagnostic]:
+    """
+    Extract structured error diagnostics (message + line number when available)
+    from `pdflatex` stdout/log output.
+    """
+    diagnostics: list[LatexDiagnostic] = []
+    lines = log_text.splitlines()
+    idx = 0
+    total = len(lines)
+
+    while idx < total:
+        stripped = lines[idx].strip()
+
+        if stripped.startswith("!"):
+            message = stripped.lstrip("!").strip()
+            line_number: int | None = None
+            lookahead = idx + 1
+            while lookahead < min(total, idx + 8):
+                candidate = lines[lookahead].strip()
+                if candidate.startswith("!"):
+                    break
+                line_match = _LINE_REF_RE.match(candidate)
+                if line_match:
+                    line_number = int(line_match.group(1))
+                    break
+                lookahead += 1
+
+            if message:
+                diagnostics.append(
+                    LatexDiagnostic(
+                        message=message,
+                        line=line_number,
+                        severity="error",
+                    )
+                )
+        else:
+            file_line_match = _FILE_LINE_ERROR_RE.match(stripped)
+            if file_line_match and ".tex:" in stripped:
+                diagnostics.append(
+                    LatexDiagnostic(
+                        message=file_line_match.group(2).strip(),
+                        line=int(file_line_match.group(1)),
+                        severity="error",
+                    )
+                )
+
+        idx += 1
+
+    return diagnostics
+
+
+def get_pdf_page_count(pdf_path: str) -> int | None:
+    """
+    Determine the page count of a compiled PDF using `pdfinfo`, falling back
+    to a lightweight binary `/Type /Page` scan when `pdfinfo` is unavailable.
+    """
+    if not pdf_path or not os.path.exists(pdf_path):
+        return None
+
+    try:
+        info = subprocess.run(
+            ["pdfinfo", pdf_path],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        if info.returncode == 0:
+            match = _PDFINFO_PAGES_RE.search(info.stdout)
+            if match:
+                return int(match.group(1))
+    except FileNotFoundError:
+        pass
+
+    try:
+        with open(pdf_path, "rb") as pdf_file:
+            raw_bytes = pdf_file.read()
+        matches = _PDF_PAGE_OBJ_RE.findall(raw_bytes)
+        return len(matches) if matches else None
+    except OSError:
+        return None
 
 
 def strip_latex_metadata(latex_code: str) -> str:
@@ -97,6 +214,112 @@ class PDFCompiler:
         """Delegates to module-level `strip_latex_metadata`."""
         return strip_latex_metadata(latex_code)
 
+    def compile_detailed(
+        self,
+        latex_code: str,
+        document_type: str = "resume",
+        language: str = "en",
+        role: str = "role",
+        company: str = "company",
+        country: str = "country",
+        strategy: str = "targeted_resume",
+    ) -> CompileResult:
+        """
+        Save sanitized LaTeX to `.tex`, run `pdflatex`, parse diagnostics, and
+        verify PDF page count against the active strategy ceiling.
+        """
+        clean_code = self.strip_latex_metadata(self.clean_latex_code(latex_code))
+
+        folder_type = "resumes" if document_type == "resume" else "cover-letters"
+        file_doc_type = "resume" if document_type == "resume" else "cover-letter"
+
+        project_dir = os.path.join(self.output_dir, folder_type, language)
+        os.makedirs(project_dir, exist_ok=True)
+
+        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime(
+            "%Y-%m-%d_%H-%M-%S"
+        )
+        filename_base = (
+            f"{timestamp}_{role}_{company}_{country}_{language}_{file_doc_type}"
+        )
+
+        tex_filepath = os.path.join(project_dir, f"{filename_base}.tex")
+        pdf_path = os.path.join(project_dir, f"{filename_base}.pdf")
+
+        with open(tex_filepath, "w", encoding="utf-8") as f:
+            f.write(clean_code)
+
+        print(f"📄 LaTeX saved to {tex_filepath}")
+        print("🔨 Compiling PDF with pdflatex...")
+
+        try:
+            result = subprocess.run(
+                [
+                    "pdflatex",
+                    "-interaction=nonstopmode",
+                    f"-output-directory={project_dir}",
+                    tex_filepath,
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+        except FileNotFoundError:
+            error_msg = (
+                "pdflatex not found. Please ensure LaTeX is installed on your system."
+            )
+            print(f"❌ {error_msg}")
+            return CompileResult(
+                success=False,
+                pdf_path="",
+                tex_path=tex_filepath,
+                sanitized_latex=clean_code,
+                log_output=error_msg,
+                diagnostics=(LatexDiagnostic(message=error_msg, severity="error"),),
+                page_count=None,
+                page_overflow=False,
+            )
+
+        stdout = result.stdout if isinstance(result.stdout, str) else ""
+        stderr = result.stderr if isinstance(result.stderr, str) else ""
+        combined_log = "\n".join(part for part in (stdout, stderr) if part).strip()
+        diagnostics = tuple(parse_pdflatex_diagnostics(combined_log))
+        pdf_exists = os.path.exists(pdf_path)
+        page_count = get_pdf_page_count(pdf_path) if pdf_exists else None
+        single_page_limit = is_single_page_strategy(strategy, document_type)
+        page_overflow = bool(
+            single_page_limit and page_count is not None and page_count > 1
+        )
+
+        if result.returncode == 0:
+            print(f"✅ PDF compiled: {pdf_path}")
+            return CompileResult(
+                success=True,
+                pdf_path=pdf_path,
+                tex_path=tex_filepath,
+                sanitized_latex=clean_code,
+                log_output=combined_log,
+                diagnostics=diagnostics,
+                page_count=page_count,
+                page_overflow=page_overflow,
+            )
+
+        print(
+            "❌ LaTeX compilation finished with errors. "
+            "The PDF might still be generated but could have issues."
+        )
+        print("Check the logs or the generated .log file in the output directory.")
+        return CompileResult(
+            success=False,
+            pdf_path=pdf_path if pdf_exists else "",
+            tex_path=tex_filepath,
+            sanitized_latex=clean_code,
+            log_output=combined_log,
+            diagnostics=diagnostics,
+            page_count=page_count,
+            page_overflow=page_overflow,
+        )
+
     def compile(
         self,
         latex_code: str,
@@ -110,61 +333,12 @@ class PDFCompiler:
         Saves the sanitized LaTeX code to a .tex file and compiles it into a PDF.
         Returns the path to the generated PDF on success, or an empty string on failure.
         """
-        clean_code = self.strip_latex_metadata(self.clean_latex_code(latex_code))
-
-        # Determine folder and file names based on Cloudinary spec
-        folder_type = "resumes" if document_type == "resume" else "cover-letters"
-        file_doc_type = "resume" if document_type == "resume" else "cover-letter"
-
-        # Create output directory structure (e.g., output/resumes/en)
-        project_dir = os.path.join(self.output_dir, folder_type, language)
-        os.makedirs(project_dir, exist_ok=True)
-
-        # Format filename: yyyy-mm-dd_hh-min-ss_role_company_country_language_documentType
-        timestamp = datetime.datetime.now(datetime.timezone.utc).strftime(
-            "%Y-%m-%d_%H-%M-%S"
+        result = self.compile_detailed(
+            latex_code=latex_code,
+            document_type=document_type,
+            language=language,
+            role=role,
+            company=company,
+            country=country,
         )
-        filename_base = (
-            f"{timestamp}_{role}_{company}_{country}_{language}_{file_doc_type}"
-        )
-
-        tex_filepath = os.path.join(project_dir, f"{filename_base}.tex")
-
-        with open(tex_filepath, "w", encoding="utf-8") as f:
-            f.write(clean_code)
-
-        print(f"📄 LaTeX saved to {tex_filepath}")
-        print("🔨 Compiling PDF with pdflatex...")
-
-        try:
-            # Run pdflatex
-            result = subprocess.run(
-                [
-                    "pdflatex",
-                    "-interaction=nonstopmode",
-                    f"-output-directory={project_dir}",
-                    tex_filepath,
-                ],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-
-            pdf_path = os.path.join(project_dir, f"{filename_base}.pdf")
-            if result.returncode == 0:
-                print(f"✅ PDF compiled: {pdf_path}")
-                return pdf_path
-
-            print(
-                "❌ LaTeX compilation finished with errors. "
-                "The PDF might still be generated but could have issues."
-            )
-            print("Check the logs or the generated .log file in the output directory.")
-            if os.path.exists(pdf_path):
-                return pdf_path
-            return ""
-        except FileNotFoundError:
-            print(
-                "❌ pdflatex not found. Please ensure LaTeX is installed on your system."
-            )
-            return ""
+        return result.pdf_path
