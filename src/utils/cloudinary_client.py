@@ -14,8 +14,8 @@ import httpx
 
 from src.config import Config
 
-_VERSION_SEGMENT_RE = re.compile(r"(/raw/upload)/v\d+/")
-_PUBLIC_ID_AFTER_UPLOAD_RE = re.compile(r"/raw/upload/(?:v\d+/)?(.+)$")
+_VERSION_SEGMENT_RE = re.compile(r"(/(?:raw|image)/upload)/v\d+/")
+_ASSET_AFTER_UPLOAD_RE = re.compile(r"/(raw|image)/upload/(?:v\d+/)?(.+)$")
 
 
 @dataclass(frozen=True)
@@ -53,6 +53,21 @@ def parse_cloudinary_url(cloudinary_url: str) -> CloudinaryCredentials | None:
     )
 
 
+def build_cloudinary_asset_folder(
+    document_type: str,
+    language: str,
+    root_folder: str = "portfolio",
+) -> str:
+    """
+    Build the Cloudinary Media Library `asset_folder` matching def-cloudinary-structure.md:
+    `portfolio/{resumes|cover-letters}/{language}`.
+    """
+    folder_type = "resumes" if document_type == "resume" else "cover-letters"
+    normalized_lang = language.strip().lower().replace("_", "-")
+    root = root_folder.strip("/")
+    return f"{root}/{folder_type}/{normalized_lang}"
+
+
 def build_cloudinary_public_id(
     pdf_path: str,
     document_type: str,
@@ -63,27 +78,43 @@ def build_cloudinary_public_id(
     Build the Cloudinary raw `public_id` matching def-cloudinary-structure.md:
     `portfolio/{resumes|cover-letters}/{language}/{filename.pdf}`.
     """
-    folder_type = "resumes" if document_type == "resume" else "cover-letters"
+    asset_folder = build_cloudinary_asset_folder(
+        document_type=document_type,
+        language=language,
+        root_folder=root_folder,
+    )
     filename = os.path.basename(pdf_path)
-    normalized_lang = language.strip().lower().replace("_", "-")
-    root = root_folder.strip("/")
-    return f"{root}/{folder_type}/{normalized_lang}/{filename}"
+    return f"{asset_folder}/{filename}"
 
 
 def strip_cloudinary_version(url: str) -> str:
-    """Remove `/v<digits>/` version segments from Cloudinary raw asset URLs."""
+    """Remove `/v<digits>/` version segments from Cloudinary delivery URLs."""
     return _VERSION_SEGMENT_RE.sub(r"\1/", url, count=1)
 
 
-def extract_public_id_from_url(url: str) -> str | None:
-    """Extract the raw Cloudinary `public_id` (including `.pdf`) from a delivery URL."""
+def extract_asset_info_from_url(url: str) -> tuple[str, str] | None:
+    """
+    Extract `(resource_type, public_id)` from a Cloudinary `/raw/upload/` or
+    legacy `/image/upload/` PDF URL. Raw assets retain their file extension;
+    image-typed PDFs omit the extension per Cloudinary's destroy API contract.
+    """
     parsed = urlparse(url)
     if parsed.scheme not in ("http", "https") or "cloudinary.com" not in parsed.netloc:
         return None
-    match = _PUBLIC_ID_AFTER_UPLOAD_RE.search(parsed.path)
+    match = _ASSET_AFTER_UPLOAD_RE.search(parsed.path)
     if not match:
         return None
-    return unquote(match.group(1)).lstrip("/")
+    resource_type = match.group(1)
+    public_id = unquote(match.group(2)).lstrip("/")
+    if resource_type == "image" and public_id.lower().endswith(".pdf"):
+        public_id = public_id[:-4]
+    return (resource_type, public_id)
+
+
+def extract_public_id_from_url(url: str) -> str | None:
+    """Extract the Cloudinary `public_id` from a raw or image PDF delivery URL."""
+    asset_info = extract_asset_info_from_url(url)
+    return asset_info[1] if asset_info is not None else None
 
 
 def sign_cloudinary_params(params: dict[str, str], api_secret: str) -> str:
@@ -183,6 +214,11 @@ class CloudinaryClient:
         if not os.path.exists(pdf_path):
             raise FileNotFoundError(f"PDF file not found for upload: {pdf_path}")
 
+        asset_folder = build_cloudinary_asset_folder(
+            document_type=document_type,
+            language=language,
+            root_folder=self.root_folder,
+        )
         public_id = build_cloudinary_public_id(
             pdf_path=pdf_path,
             document_type=document_type,
@@ -191,6 +227,7 @@ class CloudinaryClient:
         )
         timestamp = str(int(time.time()))
         signed_params = {
+            "asset_folder": asset_folder,
             "overwrite": "true" if overwrite else "false",
             "public_id": public_id,
             "timestamp": timestamp,
@@ -233,23 +270,27 @@ class CloudinaryClient:
 
     def delete_document_by_url(self, asset_url: str) -> bool:
         """
-        Delete a superseded raw PDF asset from Cloudinary given its delivery URL.
-        Returns True if deleted, or False if the URL is not a Cloudinary raw asset.
+        Delete a superseded PDF asset from Cloudinary given its delivery URL
+        (supports both `/raw/upload/` and legacy `/image/upload/` URLs).
+        Returns True if deleted, or False if the URL is not a Cloudinary asset.
         """
-        public_id = extract_public_id_from_url(asset_url)
-        if not public_id:
+        asset_info = extract_asset_info_from_url(asset_url)
+        if asset_info is None:
             return False
 
+        resource_type, public_id = asset_info
         creds = self._require_credentials()
         timestamp = str(int(time.time()))
         signed_params = {
+            "invalidate": "true",
             "public_id": public_id,
             "timestamp": timestamp,
         }
         signature = sign_cloudinary_params(signed_params, creds.api_secret)
 
         endpoint = (
-            f"https://api.cloudinary.com/v1_1/{creds.cloud_name}/raw/destroy"
+            f"https://api.cloudinary.com/v1_1/{creds.cloud_name}"
+            f"/{resource_type}/destroy"
         )
         form_data = {
             **signed_params,

@@ -12,7 +12,9 @@ import httpx
 from src.utils.cloudinary_client import (
     CloudinaryClient,
     CloudinaryCredentials,
+    build_cloudinary_asset_folder,
     build_cloudinary_public_id,
+    extract_asset_info_from_url,
     extract_public_id_from_url,
     parse_cloudinary_url,
     sign_cloudinary_params,
@@ -77,6 +79,34 @@ class TestCloudinaryClient(unittest.TestCase):
         self.assertEqual(
             extract_public_id_from_url(versionless),
             "portfolio/resumes/en/test_resume.pdf",
+        )
+        self.assertEqual(
+            build_cloudinary_asset_folder("resume", "pt-br"),
+            "portfolio/resumes/pt-br",
+        )
+        self.assertEqual(
+            build_cloudinary_asset_folder("cover_letter", "FR"),
+            "portfolio/cover-letters/fr",
+        )
+        self.assertEqual(
+            extract_asset_info_from_url(versioned),
+            ("raw", "portfolio/resumes/en/test_resume.pdf"),
+        )
+        legacy_image_pdf = (
+            "https://res.cloudinary.com/demo/image/upload/v1730001234/"
+            "2026-12-07_19-49-03_generalist-online-resume_none_none_en_resume.pdf"
+        )
+        self.assertEqual(
+            strip_cloudinary_version(legacy_image_pdf),
+            "https://res.cloudinary.com/demo/image/upload/"
+            "2026-12-07_19-49-03_generalist-online-resume_none_none_en_resume.pdf",
+        )
+        self.assertEqual(
+            extract_asset_info_from_url(legacy_image_pdf),
+            (
+                "image",
+                "2026-12-07_19-49-03_generalist-online-resume_none_none_en_resume",
+            ),
         )
         self.assertIsNone(extract_public_id_from_url("output/resumes/en/local.pdf"))
 
@@ -151,7 +181,7 @@ class TestCloudinaryClient(unittest.TestCase):
         self.assertFalse(client.delete_document_by_url("output/resumes/en/doc.pdf"))
         mock_http.post.assert_not_called()
 
-        # Cloudinary URL triggers signed /raw/destroy
+        # Cloudinary raw URL triggers signed /raw/destroy with invalidate=true
         deleted = client.delete_document_by_url(
             "https://res.cloudinary.com/demo/raw/upload/portfolio/resumes/en/old.pdf"
         )
@@ -164,6 +194,22 @@ class TestCloudinaryClient(unittest.TestCase):
             call_args.kwargs["data"]["public_id"],
             "portfolio/resumes/en/old.pdf",
         )
+        self.assertEqual(call_args.kwargs["data"]["invalidate"], "true")
+
+        # Legacy Cloudinary image-typed PDF triggers /image/destroy without .pdf extension
+        deleted_legacy = client.delete_document_by_url(
+            "https://res.cloudinary.com/demo/image/upload/2026-12-07_old_resume.pdf"
+        )
+        self.assertTrue(deleted_legacy)
+        legacy_call = mock_http.post.call_args
+        self.assertEqual(
+            legacy_call.args[0], "https://api.cloudinary.com/v1_1/demo/image/destroy"
+        )
+        self.assertEqual(
+            legacy_call.kwargs["data"]["public_id"],
+            "2026-12-07_old_resume",
+        )
+        self.assertEqual(legacy_call.kwargs["data"]["invalidate"], "true")
 
 
 if __name__ == "__main__":

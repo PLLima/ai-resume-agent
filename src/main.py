@@ -18,6 +18,7 @@ from src.config import Config
 from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import PDFCompiler
 
 _DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
@@ -38,6 +39,15 @@ def _resolve_job_description(
         with open(jd_file, encoding="utf-8") as jd_handle:
             jd_text = jd_handle.read().strip()
     return f"Target Context: {target_role}\n\n{jd_text}" if jd_text else target_role
+
+
+def _maybe_trigger_portfolio_deploy(strategy: str, pdf_url: str) -> None:
+    """Trigger PLL-Portfolio rebuild when a public generalist resume is published."""
+    if strategy != "generalist_online_resume" or not pdf_url.startswith("https://"):
+        return
+    github_deploy = GitHubDeployClient()
+    if github_deploy.is_configured() and github_deploy.trigger_portfolio_deploy():
+        print("🚀 Triggered PLL-Portfolio GitHub Actions redeploy.")
 
 
 def main() -> None:
@@ -227,6 +237,7 @@ def main() -> None:
         if document_type == "resume":
             inserted_id = db_client.save_resume(metadata)
             print(f"💾 Resume metadata saved to MongoDB with ID: {inserted_id}")
+            _maybe_trigger_portfolio_deploy(strategy, published_pdf_url)
         else:
             inserted_id = db_client.save_cover_letter(metadata)
             print(f"💾 Cover Letter metadata saved to MongoDB with ID: {inserted_id}")

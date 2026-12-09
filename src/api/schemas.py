@@ -35,6 +35,7 @@ class HealthResponse(BaseModel):
     ollama_num_ctx: int
     pdflatex_available: bool
     cloudinary_configured: bool
+    github_deploy_configured: bool = False
 
 
 class GenerateRequest(BaseModel):
@@ -140,6 +141,7 @@ class SaveDocumentRequest(BaseModel):
     latex_code: str = Field(..., min_length=1)
     artifact_id: str = Field(..., min_length=1)
     upload_to_cloudinary: bool = True
+    trigger_portfolio_deploy: bool = True
 
 
 class SaveDocumentResponse(BaseModel):
@@ -148,3 +150,4 @@ class SaveDocumentResponse(BaseModel):
     record_id: str
     pdf_url: str
     uploaded_to_cloudinary: bool
+    portfolio_deploy_triggered: bool = False

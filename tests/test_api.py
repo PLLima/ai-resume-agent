@@ -55,8 +55,8 @@ class TestDocumentStudioAPI(unittest.TestCase):
     """End-to-end API contract tests using FastAPI TestClient and real pdflatex."""
 
     def setUp(self) -> None:
-        self._tmp_dir = tempfile.mkdtemp()
-        self.addCleanup(shutil.rmtree, self._tmp_dir, True)
+        tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp_dir, True)
 
         self.mock_db = MagicMock()
         self.mock_db.get_professional_data.return_value = {
@@ -96,12 +96,17 @@ class TestDocumentStudioAPI(unittest.TestCase):
             bytes_uploaded=12345,
         )
 
+        self.mock_github_deploy = MagicMock()
+        self.mock_github_deploy.is_configured.return_value = True
+        self.mock_github_deploy.trigger_portfolio_deploy.return_value = True
+
         self.service = DocumentStudioService(
             db_factory=lambda: self.mock_db,
             reasoner_factory=lambda: self.mock_reasoner,
             coder_factory=lambda: self.mock_coder,
-            compiler=PDFCompiler(output_dir=self._tmp_dir),
+            compiler=PDFCompiler(output_dir=tmp_dir),
             cloudinary_client=self.mock_cloudinary,
+            github_deploy_client=self.mock_github_deploy,
         )
         self.client = TestClient(create_app(self.service))
 
@@ -114,6 +119,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.assertEqual(body["reasoner_model"], Config.REASONER_MODEL)
         self.assertEqual(body["coder_model"], Config.CODER_MODEL)
         self.assertIs(body["cloudinary_configured"], True)
+        self.assertIs(body["github_deploy_configured"], True)
         self.assertIs(body["pdflatex_available"], True)
 
     def test_compile_endpoint_serves_pdf_artifact_and_flags_overflow(self) -> None:
@@ -267,8 +273,65 @@ class TestDocumentStudioAPI(unittest.TestCase):
         save_body = save_resp.json()
         self.assertEqual(save_body["record_id"], "resume-id-1")
         self.assertTrue(save_body["uploaded_to_cloudinary"])
+        self.assertFalse(save_body["portfolio_deploy_triggered"])
         self.assertTrue(save_body["pdf_url"].startswith("https://res.cloudinary.com/"))
         self.mock_db.save_resume.assert_called_once()
+        self.mock_github_deploy.trigger_portfolio_deploy.assert_not_called()
+
+    def test_save_generalist_online_resume_triggers_portfolio_deploy_resiliently(
+        self,
+    ) -> None:
+        """Verify publishing generalist_online_resume triggers deploy and tolerates failure."""
+        compile_resp = self.client.post(
+            "/api/latex/compile",
+            json={
+                "latex_code": _SAMPLE_ONE_PAGE_TEX,
+                "document_type": "resume",
+                "language": "en",
+                "strategy": "generalist_online_resume",
+            },
+        )
+        artifact_id = compile_resp.json()["artifact_id"]
+
+        save_resp = self.client.post(
+            "/api/documents/save",
+            json={
+                "professional_id": "prof-1",
+                "document_type": "resume",
+                "language": "en",
+                "strategy": "generalist_online_resume",
+                "role": "generalist-software-engineer",
+                "latex_code": _SAMPLE_ONE_PAGE_TEX,
+                "artifact_id": artifact_id,
+                "upload_to_cloudinary": True,
+                "trigger_portfolio_deploy": True,
+            },
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        self.assertTrue(save_resp.json()["portfolio_deploy_triggered"])
+        self.mock_github_deploy.trigger_portfolio_deploy.assert_called_once()
+
+        # Transient GitHub API failure must not fail the save response
+        self.mock_github_deploy.trigger_portfolio_deploy.side_effect = RuntimeError(
+            "GitHub API 503"
+        )
+        with self.assertLogs("src.api.service", level="WARNING"):
+            fallback_resp = self.client.post(
+                "/api/documents/save",
+                json={
+                    "professional_id": "prof-1",
+                    "document_type": "resume",
+                    "language": "en",
+                    "strategy": "generalist_online_resume",
+                    "role": "generalist-software-engineer",
+                    "latex_code": _SAMPLE_ONE_PAGE_TEX,
+                    "artifact_id": artifact_id,
+                    "upload_to_cloudinary": True,
+                    "trigger_portfolio_deploy": True,
+                },
+            )
+        self.assertEqual(fallback_resp.status_code, 200)
+        self.assertFalse(fallback_resp.json()["portfolio_deploy_triggered"])
 
 
 if __name__ == "__main__":

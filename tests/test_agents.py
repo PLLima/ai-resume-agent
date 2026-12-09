@@ -129,6 +129,8 @@ class TestThinkingControlsAndAgents(unittest.TestCase):
         self.assertIn("Current Compiled Page Count: 2", call_kwargs["prompt"])
         self.assertIn("Undefined control sequence", call_kwargs["prompt"])
 
+    @patch("src.main.GitHubDeployClient")
+    @patch("src.main.CloudinaryClient")
     @patch("src.main.PDFCompiler")
     @patch("src.main.CoderAgent")
     @patch("src.main.ReasonerAgent")
@@ -139,8 +141,18 @@ class TestThinkingControlsAndAgents(unittest.TestCase):
         mock_reasoner_cls,
         mock_coder_cls,
         mock_compiler_cls,
+        mock_cloudinary_cls,
+        mock_github_cls,
     ):
         """Verify Stage 1 keeps weights resident when Reasoner and Coder share a model."""
+        mock_cloudinary = MagicMock()
+        mock_cloudinary.is_configured.return_value = False
+        mock_cloudinary_cls.return_value = mock_cloudinary
+
+        mock_github = MagicMock()
+        mock_github.is_configured.return_value = False
+        mock_github_cls.return_value = mock_github
+
         mock_db = MagicMock()
         mock_db.get_professional_data.return_value = {
             "_id": "prof-1",

@@ -29,7 +29,7 @@ class Config:
     """
 
     MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
-    DB_NAME = os.getenv("DB_NAME", "pllima_com")
+    DB_NAME = os.getenv("DB_NAME", "portfolio")
 
     OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "600.0"))  # 10 minutes default
@@ -57,3 +57,10 @@ class Config:
     CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", "")
     CLOUDINARY_ROOT_FOLDER = os.getenv("CLOUDINARY_ROOT_FOLDER", "portfolio")
     CLOUDINARY_TIMEOUT = float(os.getenv("CLOUDINARY_TIMEOUT", "60.0"))
+
+    # GitHub Actions Portfolio Redeploy Configurations (optional)
+    GITHUB_DEPLOY_TOKEN = os.getenv("GITHUB_DEPLOY_TOKEN", "")
+    GITHUB_PORTFOLIO_REPO = os.getenv("GITHUB_PORTFOLIO_REPO", "")
+    GITHUB_PORTFOLIO_WORKFLOW = os.getenv("GITHUB_PORTFOLIO_WORKFLOW", "deploy.yml")
+    GITHUB_PORTFOLIO_REF = os.getenv("GITHUB_PORTFOLIO_REF", "main")
+    GITHUB_API_TIMEOUT = float(os.getenv("GITHUB_API_TIMEOUT", "30.0"))

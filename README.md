@@ -32,7 +32,8 @@ The architecture supports five distinct document strategies:
 - **MongoDB Baseline Singleton Retention:** `src/db/client.py` guarantees strictly 1 `master_cv` and 1 `generalist_online_resume` per `(professionalId, targetLanguage)` by replacing prior modern (`templateUsed`) and legacy (`targetRole`) baseline records and logging or cleaning up superseded PDF URLs, while keeping `targeted_resume`, `networking_resume`, and `cover_letter` strictly append-only.
 - **Standardized Header Styling:** Across all resume strategies, the candidate's full name in the header is rendered strictly in standard black (`\textbf{...}`), reserving `primary` exclusively for section headings, section rules, and the circular profile photo border.
 - **Deterministic PDF Metadata Stripping, Diagnostics & Page-Count Guard:** `src/utils/pdf_compiler.py` (`strip_latex_metadata`, `compile_detailed`) idempotently injects `\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, and `\AtBeginDocument{\ifdefined\hypersetup\hypersetup{pdfcreator={},pdfproducer={}}\fi}` before `\begin{document}`, parses `pdflatex` error line diagnostics, counts compiled pages (flagging 1-page overflows), and supports AI-assisted LaTeX repair (`CoderAgent.fix_latex`).
-- **Cloudinary Raw PDF Publishing & Cleanup:** `src/utils/cloudinary_client.py` uploads compiled PDFs using `resource_type="raw"` under `portfolio/{resumes|cover-letters}/{lang}/`, strips version numbers from delivery URLs, and connects to `DatabaseClient` to clean up superseded baseline singletons when Cloudinary credentials are configured in `.env`.
+- **Cloudinary Raw PDF Publishing & Cleanup:** `src/utils/cloudinary_client.py` uploads compiled PDFs using `resource_type="raw"` with both `asset_folder` (Dynamic Folder Mode) and `public_id` under `portfolio/{resumes|cover-letters}/{lang}/`, strips version numbers from delivery URLs, and connects to `DatabaseClient` to delete and CDN-invalidate (`invalidate=true`) superseded baseline singletons (including legacy `/image/upload/*.pdf` URLs).
+- **Automatic Portfolio Redeploy (`pllima.com`):** `src/utils/github_deploy.py` triggers `PLL-Portfolio`'s GitHub Actions `deploy.yml` (`workflow_dispatch`) whenever a Cloudinary-hosted `generalist_online_resume` is saved so `pllima.com` fetches the newest resume URLs directly from MongoDB with zero `.env` commits.
 - **FastAPI REST & SSE Backend:** `src/api/` exposes typed endpoints for Stage 1 blueprint editing, Stage 2 LaTeX generation, real-time SSE streaming (`/api/pipeline/stream`), local recompilation, AI error/overflow repair, opaque artifact PDF streaming, and MongoDB/Cloudinary persistence.
 - **Config-Driven Strategy:** AI models are decoupled from agent logic via the `BaseAgent` interface, allowing provider transitions (e.g., Ollama, Gemini) via `.env`. The prompt engine dynamically applies linguistic, typographical, and structural rules per document type and strategy.
 - **Configurable Photo Assets:** Strategy-aware profile image selection between high-resolution `ProfilePhoto.jpg` (archival/print) and compressed, EXIF-stripped `ProfilePhoto_light.jpg` (ATS portals and public web downloads).
@@ -58,13 +59,15 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # Set up your environment variables in .env:
-# - MongoDB: MONGODB_URI, DB_NAME
+# - MongoDB: MONGODB_URI, DB_NAME=portfolio
 # - Ollama / Models: LLM_PROVIDER=ollama, REASONER_MODEL=qwen3.5:9b,
 #   CODER_MODEL=qwen3.5:9b, REASONER_THINK=true, CODER_THINK=false,
 #   OLLAMA_KEEP_ALIVE=5m, OLLAMA_NUM_CTX=8192
 # - Cloudinary (optional, enables raw PDF publishing & baseline cleanup):
 #   CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
 #   (or split: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET)
+# - GitHub Portfolio Redeploy (optional, triggers workflow_dispatch on public CV save):
+#   GITHUB_DEPLOY_TOKEN, GITHUB_PORTFOLIO_REPO, GITHUB_PORTFOLIO_WORKFLOW=deploy.yml
 ```
 
 ### Run the CLI

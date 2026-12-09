@@ -4,6 +4,7 @@ Application service orchestrating the Document Studio API endpoints and SSE stre
 
 import datetime
 import json
+import logging
 import os
 import shutil
 import uuid
@@ -29,7 +30,10 @@ from src.config import Config
 from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import CompileResult, PDFCompiler
+
+logger = logging.getLogger(__name__)
 
 _DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
     "networking_resume": "general-tech-in-person-networking",
@@ -84,9 +88,15 @@ class DocumentStudioService:
         coder_factory: Callable[[], CoderAgent] | None = None,
         compiler: PDFCompiler | None = None,
         cloudinary_client: CloudinaryClient | None = None,
+        github_deploy_client: GitHubDeployClient | None = None,
     ):
         self._cloudinary = (
             cloudinary_client if cloudinary_client is not None else CloudinaryClient()
+        )
+        self._github_deploy = (
+            github_deploy_client
+            if github_deploy_client is not None
+            else GitHubDeployClient()
         )
         self._db_factory = db_factory if db_factory is not None else self._default_db
         self._reasoner_factory = (
@@ -145,6 +155,7 @@ class DocumentStudioService:
             ollama_num_ctx=Config.OLLAMA_NUM_CTX,
             pdflatex_available=shutil.which("pdflatex") is not None,
             cloudinary_configured=self._cloudinary.is_configured(),
+            github_deploy_configured=self._github_deploy.is_configured(),
         )
 
     def get_artifact_pdf_path(self, artifact_id: str) -> str:
@@ -434,8 +445,29 @@ class DocumentStudioService:
         else:
             record_id = db_client.save_cover_letter(metadata)
 
+        deploy_triggered = False
+        should_trigger_deploy = all(
+            (
+                req.document_type == "resume",
+                req.strategy == "generalist_online_resume",
+                uploaded,
+                req.trigger_portfolio_deploy,
+                self._github_deploy.is_configured(),
+            )
+        )
+        if should_trigger_deploy:
+            try:
+                deploy_triggered = self._github_deploy.trigger_portfolio_deploy()
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                logger.warning(
+                    "Saved resume '%s', but failed to trigger portfolio redeploy: %s",
+                    record_id,
+                    exc,
+                )
+
         return SaveDocumentResponse(
             record_id=record_id,
             pdf_url=pdf_url,
             uploaded_to_cloudinary=uploaded,
+            portfolio_deploy_triggered=deploy_triggered,
         )
