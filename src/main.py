@@ -16,6 +16,7 @@ from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
 from src.config import Config
 from src.db.client import DatabaseClient
+from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.pdf_compiler import PDFCompiler
 
@@ -128,7 +129,13 @@ def main() -> None:
     if profile_photo:
         print(f"🖼️  Profile Photo Asset: {profile_photo}")
 
-    db_client = DatabaseClient()
+    cloudinary_client = CloudinaryClient()
+    cleanup_callback = (
+        cloudinary_client.delete_document_by_url
+        if cloudinary_client.is_configured()
+        else None
+    )
+    db_client = DatabaseClient(cloudinary_cleanup=cleanup_callback)
     professional_data = db_client.get_professional_data()
 
     if not professional_data:
@@ -190,6 +197,16 @@ def main() -> None:
                 f"for strict 1-page strategy '{strategy}'."
             )
 
+        published_pdf_url = compile_result.pdf_path
+        if cloudinary_client.is_configured():
+            upload_res = cloudinary_client.upload_document(
+                compile_result.pdf_path,
+                document_type=document_type,
+                language=language,
+            )
+            published_pdf_url = upload_res.secure_url
+            print(f"☁️ Uploaded PDF to Cloudinary: {published_pdf_url}")
+
         metadata = {
             "professionalId": professional_data.get("_id"),
             "metadata": {
@@ -203,7 +220,7 @@ def main() -> None:
             "finalOutput": {
                 "latexPromptContext": filtered_content,
                 "rawLatexCode": compile_result.sanitized_latex,
-                "pdfUrl": compile_result.pdf_path,
+                "pdfUrl": published_pdf_url,
             },
         }
 

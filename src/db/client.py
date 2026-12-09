@@ -81,7 +81,7 @@ class DatabaseClient:
         self,
         client: Any | None = None,
         db: Any | None = None,
-        cloudinary_cleanup: Callable[[str], None] | None = None,
+        cloudinary_cleanup: Callable[[str], Any] | None = None,
     ):
         if db is not None:
             self.client: Any = client

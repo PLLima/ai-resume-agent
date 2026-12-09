@@ -49,3 +49,11 @@ class Config:
 
     # Asset Configurations
     DEFAULT_PROFILE_PHOTO = os.getenv("DEFAULT_PROFILE_PHOTO", None)
+
+    # Cloudinary Configurations (optional; supports CLOUDINARY_URL or split vars)
+    CLOUDINARY_URL = os.getenv("CLOUDINARY_URL", "")
+    CLOUDINARY_CLOUD_NAME = os.getenv("CLOUDINARY_CLOUD_NAME", "")
+    CLOUDINARY_API_KEY = os.getenv("CLOUDINARY_API_KEY", "")
+    CLOUDINARY_API_SECRET = os.getenv("CLOUDINARY_API_SECRET", "")
+    CLOUDINARY_ROOT_FOLDER = os.getenv("CLOUDINARY_ROOT_FOLDER", "portfolio")
+    CLOUDINARY_TIMEOUT = float(os.getenv("CLOUDINARY_TIMEOUT", "60.0"))

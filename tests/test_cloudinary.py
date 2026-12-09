@@ -1,0 +1,170 @@
+"""
+Unit tests for Cloudinary raw PDF uploads, versionless URL normalization, and cleanup.
+"""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock
+
+import httpx
+
+from src.utils.cloudinary_client import (
+    CloudinaryClient,
+    CloudinaryCredentials,
+    build_cloudinary_public_id,
+    extract_public_id_from_url,
+    parse_cloudinary_url,
+    sign_cloudinary_params,
+    strip_cloudinary_version,
+)
+
+
+class TestCloudinaryClient(unittest.TestCase):
+    """Test cases for Cloudinary asset paths, signatures, uploads, and deletions."""
+
+    def test_parse_cloudinary_url_valid_and_invalid(self):
+        """Verify CLOUDINARY_URL parsing supports valid URIs and rejects invalid ones."""
+        creds = parse_cloudinary_url("cloudinary://mykey:mysecret@mycloud")
+        self.assertEqual(
+            creds,
+            CloudinaryCredentials(
+                cloud_name="mycloud",
+                api_key="mykey",
+                api_secret="mysecret",
+            ),
+        )
+        self.assertIsNone(parse_cloudinary_url(""))
+        self.assertIsNone(parse_cloudinary_url("https://example.com"))
+        self.assertIsNone(parse_cloudinary_url("cloudinary://onlycloud"))
+
+    def test_public_id_and_version_stripping_follow_spec(self):
+        """Verify paths match def-cloudinary-structure.md and strip version numbers."""
+        resume_id = build_cloudinary_public_id(
+            "output/resumes/pt-br/2026-12-09_22-00-00_swe_acme_france_pt-br_resume.pdf",
+            document_type="resume",
+            language="pt-br",
+        )
+        self.assertEqual(
+            resume_id,
+            "portfolio/resumes/pt-br/2026-12-09_22-00-00_swe_acme_france_pt-br_resume.pdf",
+        )
+
+        cl_id = build_cloudinary_public_id(
+            "/tmp/2026-12-09_22-00-00_swe_acme_france_fr_cover-letter.pdf",
+            document_type="cover_letter",
+            language="FR",
+        )
+        self.assertEqual(
+            cl_id,
+            "portfolio/cover-letters/fr/2026-12-09_22-00-00_swe_acme_france_fr_cover-letter.pdf",
+        )
+
+        versioned = (
+            "https://res.cloudinary.com/demo/raw/upload/v1730001234/"
+            "portfolio/resumes/en/test_resume.pdf"
+        )
+        versionless = (
+            "https://res.cloudinary.com/demo/raw/upload/"
+            "portfolio/resumes/en/test_resume.pdf"
+        )
+        self.assertEqual(strip_cloudinary_version(versioned), versionless)
+        self.assertEqual(strip_cloudinary_version(versionless), versionless)
+        self.assertEqual(
+            extract_public_id_from_url(versioned),
+            "portfolio/resumes/en/test_resume.pdf",
+        )
+        self.assertEqual(
+            extract_public_id_from_url(versionless),
+            "portfolio/resumes/en/test_resume.pdf",
+        )
+        self.assertIsNone(extract_public_id_from_url("output/resumes/en/local.pdf"))
+
+    def test_sign_cloudinary_params_is_deterministic(self):
+        """Verify SHA-1 signature sorts parameters alphabetically and ignores empties."""
+        sig_a = sign_cloudinary_params(
+            {"timestamp": "1700000000", "public_id": "portfolio/resumes/en/a.pdf", "empty": ""},
+            "secret123",
+        )
+        sig_b = sign_cloudinary_params(
+            {"public_id": "portfolio/resumes/en/a.pdf", "timestamp": "1700000000"},
+            "secret123",
+        )
+        self.assertEqual(sig_a, sig_b)
+        self.assertEqual(len(sig_a), 40)
+
+    def test_upload_document_uses_raw_endpoint_and_strips_version(self) -> None:
+        """Verify upload_document posts to /raw/upload and returns a versionless URL."""
+        captured: dict[str, object] = {}
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            captured["url"] = str(request.url)
+            captured["method"] = request.method
+            return httpx.Response(
+                200,
+                json={
+                    "public_id": "portfolio/resumes/en/sample_resume.pdf",
+                    "secure_url": (
+                        "https://res.cloudinary.com/demo/raw/upload/v999999999/"
+                        "portfolio/resumes/en/sample_resume.pdf"
+                    ),
+                    "bytes": 42000,
+                },
+            )
+
+        transport = httpx.MockTransport(_handler)
+        creds = CloudinaryCredentials("demo", "key123", "secret456")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            httpx.Client(transport=transport) as mock_http,
+        ):
+            pdf_file = Path(tmp_dir) / "sample_resume.pdf"
+            pdf_file.write_bytes(b"%PDF-1.4 mock")
+
+            client = CloudinaryClient(credentials=creds, http_client=mock_http)
+            self.assertTrue(client.is_configured())
+            result = client.upload_document(
+                str(pdf_file), document_type="resume", language="en"
+            )
+
+        self.assertEqual(
+            captured["url"], "https://api.cloudinary.com/v1_1/demo/raw/upload"
+        )
+        self.assertEqual(
+            result.secure_url,
+            "https://res.cloudinary.com/demo/raw/upload/portfolio/resumes/en/sample_resume.pdf",
+        )
+        self.assertEqual(result.bytes_uploaded, 42000)
+
+    def test_delete_document_by_url_handles_cloudinary_and_local_paths(self):
+        """Verify delete_document_by_url destroys Cloudinary URLs and ignores local paths."""
+        mock_http = MagicMock(spec=httpx.Client)
+        mock_response = MagicMock()
+        mock_response.json.return_value = {"result": "ok"}
+        mock_http.post.return_value = mock_response
+
+        creds = CloudinaryCredentials("demo", "key123", "secret456")
+        client = CloudinaryClient(credentials=creds, http_client=mock_http)
+
+        # Local path must not trigger network calls
+        self.assertFalse(client.delete_document_by_url("output/resumes/en/doc.pdf"))
+        mock_http.post.assert_not_called()
+
+        # Cloudinary URL triggers signed /raw/destroy
+        deleted = client.delete_document_by_url(
+            "https://res.cloudinary.com/demo/raw/upload/portfolio/resumes/en/old.pdf"
+        )
+        self.assertTrue(deleted)
+        call_args = mock_http.post.call_args
+        self.assertEqual(
+            call_args.args[0], "https://api.cloudinary.com/v1_1/demo/raw/destroy"
+        )
+        self.assertEqual(
+            call_args.kwargs["data"]["public_id"],
+            "portfolio/resumes/en/old.pdf",
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
