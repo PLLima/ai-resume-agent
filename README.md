@@ -57,10 +57,14 @@ source .venv/bin/activate
 # Install project dependencies
 pip install -r requirements.txt
 
-# Set up your environment variables
-# Configure MongoDB URI, models (qwen3.5:9b), thinking flags (REASONER_THINK=true,
-# CODER_THINK=false), OLLAMA_KEEP_ALIVE (e.g., 5m), and OLLAMA_NUM_CTX (e.g., 8192)
-# in .env.
+# Set up your environment variables in .env:
+# - MongoDB: MONGODB_URI, DB_NAME
+# - Ollama / Models: LLM_PROVIDER=ollama, REASONER_MODEL=qwen3.5:9b,
+#   CODER_MODEL=qwen3.5:9b, REASONER_THINK=true, CODER_THINK=false,
+#   OLLAMA_KEEP_ALIVE=5m, OLLAMA_NUM_CTX=8192
+# - Cloudinary (optional, enables raw PDF publishing & baseline cleanup):
+#   CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
+#   (or split: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET)
 ```
 
 ### Run the CLI
