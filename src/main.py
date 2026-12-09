@@ -20,7 +20,7 @@ from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.pdf_compiler import PDFCompiler
 
 
-def main():
+def main() -> None:
     """
     Orchestrates the resume/cover letter generation pipeline.
     """
@@ -122,19 +122,26 @@ def main():
     )
 
     reasoner = ReasonerAgent()
+    coder = CoderAgent()
+    shared_model = reasoner.model_name == coder.model_name
+    reasoner_keep_alive: float | str = Config.OLLAMA_KEEP_ALIVE if shared_model else 0
+
     filtered_content = reasoner.analyze_and_filter(
         job_description=target_role,
         professional_data=sanitized_professional_data,
         strategy=strategy,
         document_type=document_type,
+        target_language=language,
+        keep_alive=reasoner_keep_alive,
     )
 
-    coder = CoderAgent()
     latex_output = coder.generate_latex(
         filtered_content=filtered_content,
         document_type=document_type,
         strategy=strategy,
         profile_photo_filename=profile_photo,
+        target_language=language,
+        keep_alive=0,
     )
 
     compiler = PDFCompiler()

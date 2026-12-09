@@ -6,13 +6,13 @@ By running a sequential dual-LLM pipeline locally via Ollama, professional data 
 
 ## 🧠 Architecture
 
-The system uses two specialized models operating in sequence:
+The system runs a two-stage pipeline backed by a shared local model (`qwen3.5:9b`) in distinct reasoning modes so weights stay loaded in RAM between stages and unload immediately after Stage 2:
 
-1. **The Reasoner (Llama 3.1):**
-   Analyzes the target Job Description and cross-references it with your MongoDB career database to select the relevant experiences, skills, and projects. It outputs a structured blueprint tagging each entry as either `[TARGET MATCH]` or `[SECONDARY ENTRY]`, enforcing strategy-specific cardinality limits (e.g., Continental 1-flagship budgets).
+1. **The Reasoner (`qwen3.5:9b`, `think=True`):**
+   Analyzes the target Job Description and cross-references it with your target-language-pruned MongoDB career database to select relevant experiences, skills, and projects. It outputs a structured blueprint strictly in the target language, tagging each entry as either `[TARGET MATCH]` or `[SECONDARY ENTRY]` while enforcing strategy-specific cardinality limits (e.g., Continental 1-flagship budgets).
 
-2. **The Coder (Qwen 2.5 Coder):**
-   Consumes the Reasoner's tagged blueprint and filtered JSON data to generate compilable LaTeX code based on dynamic strategy rules, standardized black candidate-name header styling, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
+2. **The Coder (`qwen3.5:9b`, `think=False`):**
+   Reuses the resident model weights without chain-of-thought latency, consuming the Reasoner's tagged blueprint and dynamic strategy rules to generate compilable LaTeX code strictly in the target language with standardized black candidate-name header styling, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
 
 ## 📑 5-Tier Document Ecosystem
 
@@ -26,7 +26,8 @@ The architecture supports five distinct document strategies:
 
 ## ✨ Features
 
-- **Privacy-First & Defense-in-Depth Sanitization:** Local execution via Ollama by default. For `generalist_online_resume`, `src/utils/data_sanitizer.py` strips `contact["phone"]` and generalizes granular French communes before the Reasoner or Coder ever sees the payload.
+- **Privacy-First & Defense-in-Depth Sanitization:** Local execution via Ollama by default. Before LLM invocation, `src/utils/data_sanitizer.py` prunes non-target language translations from `LocalizedString`/`LocalizedArray` fields (cutting prompt token count and preventing cross-language bleed), and for `generalist_online_resume` strips `contact["phone"]` and generalizes granular French communes.
+- **Explicit Target-Language Propagation & Thinking Controls:** Both Reasoner and Coder prompts explicitly inject the formatted target language (`en`, `fr`, `pt-br`), serialize professional data as valid UTF-8 JSON, control Ollama `think` mode per stage (`REASONER_THINK=true`, `CODER_THINK=false`), keep shared weights warm across stages (`OLLAMA_KEEP_ALIVE`), and defensively strip any inline `<think>...</think>` blocks before LaTeX compilation.
 - **Target-Language Alphabetical Sorting:** `src/utils/skill_sorter.py` and strategy directives enforce strict case-insensitive, accent-aware (NFKD) alphabetical sorting in the target language (`en`, `fr`, `pt-br`) across all skill categories, `techStackRefs`, and Spoken Languages.
 - **MongoDB Baseline Singleton Retention:** `src/db/client.py` guarantees strictly 1 `master_cv` and 1 `generalist_online_resume` per `(professionalId, targetLanguage)` by replacing prior modern (`templateUsed`) and legacy (`targetRole`) baseline records and logging or cleaning up superseded PDF URLs, while keeping `targeted_resume`, `networking_resume`, and `cover_letter` strictly append-only.
 - **Standardized Header Styling:** Across all resume strategies, the candidate's full name in the header is rendered strictly in standard black (`\textbf{...}`), reserving `primary` exclusively for section headings, section rules, and the circular profile photo border.
@@ -40,7 +41,7 @@ The architecture supports five distinct document strategies:
 
 ### Prerequisites
 - [Ollama](https://ollama.com/) installed and running locally.
-- Models downloaded: `llama3.1` and `qwen2.5-coder:14b` (or `7b`).
+- Model downloaded: `qwen3.5:9b` (`ollama pull qwen3.5:9b`).
 - Python 3.10+
 - MongoDB instance running (local or cloud).
 - `pdflatex` installed (e.g., TeX Live or MacTeX).
@@ -55,10 +56,9 @@ source .venv/bin/activate
 pip install -r requirements.txt
 
 # Set up your environment variables
-cp .env.example .env
-# Edit .env to add your MongoDB URI and set your preferred AI models.
-# You can also configure OLLAMA_NUM_CTX in .env to balance memory usage
-# with context limits (e.g., set to 8192 or 4096).
+# Configure MongoDB URI, models (qwen3.5:9b), thinking flags (REASONER_THINK=true,
+# CODER_THINK=false), OLLAMA_KEEP_ALIVE (e.g., 5m), and OLLAMA_NUM_CTX (e.g., 8192)
+# in .env.
 ```
 
 ### Run the CLI
@@ -91,6 +91,10 @@ python -m unittest discover -s tests -v
 # Or with pytest installed:
 pytest -v
 ```
+
+## 🗺️ Roadmap
+
+See [ROADMAP.md](ROADMAP.md) for the multi-phase product vision and desktop platform architecture (Tauri 2 + React/TypeScript + FastAPI, Cloudinary integration, multimodal career intake, assisted applications, tracking, and multi-machine sync).
 
 ## 🐛 Troubleshooting
 

@@ -2,6 +2,7 @@
 Unit tests for prompt generators, strategy rules, and prompt-doc synchronization.
 """
 
+import json
 import re
 import unittest
 from pathlib import Path
@@ -222,9 +223,11 @@ class TestStrategyRules(unittest.TestCase):
             filtered_content="BLUEPRINT_CONTENT",
             document_type="resume",
             strategy="generalist_online_resume",
+            target_language="fr",
         )
         expected_coder = (
             coder_template.replace("{document_type}", "resume")
+            .replace("{target_language}", "French (fr)")
             .replace("{profile_photo_filename}", "ProfilePhoto_light.jpg")
             .replace("{strategy_rules}", GENERALIST_ONLINE_RESUME_STRATEGY.strip())
             .replace("{filtered_content}", "BLUEPRINT_CONTENT")
@@ -237,11 +240,16 @@ class TestStrategyRules(unittest.TestCase):
             job_description="JD_TEXT",
             professional_data=sample_prof,
             strategy="targeted_resume",
+            target_language="pt-br",
         )
         expected_reasoner = (
             reasoner_template.replace("{job_description}", "JD_TEXT")
+            .replace("{target_language}", "Brazilian Portuguese (pt-br)")
             .replace("{strategy_rules}", TARGETED_RESUME_STRATEGY.strip(), 1)
-            .replace("{professional_data}", str(sample_prof))
+            .replace(
+                "{professional_data}",
+                json.dumps(sample_prof, ensure_ascii=False, default=str),
+            )
         )
         self.assertEqual(rendered_reasoner, expected_reasoner)
 
@@ -291,12 +299,45 @@ class TestPromptGenerators(unittest.TestCase):
             strategy="targeted_resume",
         )
         self.assertIn("Senior Linux Engineer", prompt)
+        self.assertIn("Target Language: English (en)", prompt)
+        self.assertIn('{"name": "Test User"}', prompt)
         self.assertIn(
             "STRICTLY obey any `[TARGET MATCH]` cardinality caps and total entry limits",
             prompt,
         )
         self.assertIn("[TARGET MATCH]", prompt)
         self.assertIn("[SECONDARY ENTRY]", prompt)
+
+    def test_prompts_propagate_target_language_labels(self):
+        """Verify Reasoner and Coder prompts format explicit target language labels."""
+        for raw_lang, expected_label in (
+            ("en", "English (en)"),
+            ("fr", "French (fr)"),
+            ("pt-br", "Brazilian Portuguese (pt-br)"),
+            ("pt", "Brazilian Portuguese (pt-br)"),
+        ):
+            reasoner_prompt = get_reasoner_prompt(
+                job_description="Systems Engineer",
+                professional_data={"name": "Álvaro"},
+                strategy="master_cv",
+                target_language=raw_lang,
+            )
+            self.assertIn(f"Target Language: {expected_label}", reasoner_prompt)
+            self.assertIn(
+                f"produce the structured blueprint strictly in {expected_label}",
+                reasoner_prompt,
+            )
+            # Non-ASCII characters preserved cleanly in UTF-8 JSON
+            self.assertIn('"Álvaro"', reasoner_prompt)
+
+            coder_prompt = get_coder_prompt(
+                filtered_content="Blueprint",
+                document_type="resume",
+                strategy="master_cv",
+                target_language=raw_lang,
+            )
+            self.assertIn(f"Target Language: {expected_label}", coder_prompt)
+            self.assertIn(f"written strictly in {expected_label}", coder_prompt)
 
 
 if __name__ == "__main__":

@@ -2,21 +2,37 @@
 Base Agent Module.
 """
 
+import re
 from abc import ABC, abstractmethod
+from typing import Any
 
 import ollama
 
 from src.config import Config
 
+_THINK_BLOCK_RE = re.compile(r"<think>.*?</think>", re.IGNORECASE | re.DOTALL)
+
+
+def strip_thinking_blocks(text: str) -> str:
+    """Remove any inline `<think>...</think>` reasoning blocks from model output."""
+    return _THINK_BLOCK_RE.sub("", text).strip()
+
 
 class BaseAgent(ABC):
     """
     Abstract base class for LLM interactions.
-    Ensures that switching between Ollama, Gemini, etc. is frictionless.
+    Ensures that switching between Ollama, Gemini, etc. is straightforward.
     """
 
     @abstractmethod
-    def generate(self, prompt: str, model_name: str) -> str:
+    def generate(
+        self,
+        prompt: str,
+        model_name: str,
+        *,
+        think: bool | None = None,
+        keep_alive: float | str | None = 0,
+    ) -> str:
         """Generate response from the model."""
 
 
@@ -30,18 +46,29 @@ class OllamaAgent(BaseAgent):
             host=Config.OLLAMA_HOST, timeout=Config.OLLAMA_TIMEOUT
         )
 
-    def generate(self, prompt: str, model_name: str) -> str:
+    def generate(
+        self,
+        prompt: str,
+        model_name: str,
+        *,
+        think: bool | None = None,
+        keep_alive: float | str | None = 0,
+    ) -> str:
         """Generate response from the Ollama model."""
         try:
-            response = self.client.generate(
-                model=model_name,
-                prompt=prompt,
-                keep_alive=0,  # Unload model from RAM
-                options={
+            kwargs: dict[str, Any] = {
+                "model": model_name,
+                "prompt": prompt,
+                "keep_alive": keep_alive,
+                "options": {
                     "num_ctx": Config.OLLAMA_NUM_CTX
                 },  # Configurable context window
-            )
-            return response["response"]
+            }
+            if think is not None:
+                kwargs["think"] = think
+
+            response = self.client.generate(**kwargs)
+            return strip_thinking_blocks(str(response["response"]))
         except Exception as e:
             print(f"❌ OllamaAgent Error: {e}")
             raise

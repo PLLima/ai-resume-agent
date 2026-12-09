@@ -8,7 +8,10 @@ import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.data_sanitizer import (
+    prune_non_target_languages,
+    sanitize_professional_data,
+)
 from src.utils.pdf_compiler import PDFCompiler, strip_latex_metadata
 from src.utils.skill_sorter import (
     sort_skills,
@@ -141,6 +144,58 @@ class TestDataSanitizer(unittest.TestCase):
             self.assertIsNot(sanitized, self.sample_data)
             self.assertIsNot(sanitized["contact"], self.sample_data["contact"])
 
+    def test_prune_non_target_languages_retains_only_target_locale_and_schema(self):
+        """Verify LocalizedString and LocalizedArray fields prune unused locales safely."""
+        payload = copy.deepcopy(self.sample_data)
+        payload["experiences"][0]["detailedDescription"] = {
+            "en": ["Built embedded Linux pipeline."],
+            "fr": ["Conception d'un pipeline Linux embarqué."],
+            "pt-br": ["Projetei um pipeline Linux embarcado."],
+        }
+        payload["education"][0]["highlights"] = {
+            "en": [],
+            "fr": [],
+            "pt-br": [],
+        }
+
+        pruned_fr = sanitize_professional_data(
+            payload, "generalist_online_resume", target_language="fr"
+        )
+        # Non-localized fields stay intact (minus phone for generalist_online_resume)
+        self.assertNotIn("phone", pruned_fr["contact"])
+        self.assertEqual(pruned_fr["contact"]["email"], "contact@pllima.com")
+        # Only French remains on localized strings and arrays
+        self.assertEqual(pruned_fr["location"], {"fr": "Région parisienne, France"})
+        self.assertEqual(pruned_fr["education"][0]["location"], {"fr": "France"})
+        self.assertEqual(pruned_fr["education"][0]["highlights"], {"fr": []})
+        self.assertEqual(
+            pruned_fr["experiences"][0]["detailedDescription"],
+            {"fr": ["Conception d'un pipeline Linux embarqué."]},
+        )
+        # Missing French translation falls back cleanly to English
+        self.assertEqual(
+            pruned_fr["experiences"][1]["location"],
+            {"en": "Porto Alegre, Brazil"},
+        )
+
+        # Direct helper handles pt -> pt-br normalization and skips empty values
+        direct = prune_non_target_languages(
+            {
+                "title": {"en": "Engineer", "fr": "", "pt-br": "Engenheiro"},
+                "metadata": {"ongoing": True, "type": "degree"},
+            },
+            target_language="pt",
+        )
+        self.assertEqual(direct["title"], {"pt-br": "Engenheiro"})
+        self.assertEqual(direct["metadata"], {"ongoing": True, "type": "degree"})
+
+        # Empty target translation falls back to non-empty English
+        fallback = prune_non_target_languages(
+            {"title": {"en": "Engineer", "fr": "   "}},
+            target_language="fr",
+        )
+        self.assertEqual(fallback["title"], {"en": "Engineer"})
+
 
 class TestPDFMetadataSanitization(unittest.TestCase):
     """Test cases for deterministic LaTeX PDF metadata stripping."""
@@ -259,6 +314,24 @@ class TestPDFMetadataSanitization(unittest.TestCase):
                 r"\hypersetup{pdfcreator={},pdfproducer={}}\fi}",
                 written_tex,
             )
+
+    def test_clean_latex_code_strips_thinking_blocks_and_fences(self):
+        """Verify PDFCompiler removes inline <think> blocks and markdown fences."""
+        compiler = PDFCompiler()
+        raw = (
+            "<think>\nLet me plan the LaTeX margins carefully...\n</think>\n"
+            "```latex\n"
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            "Clean CV\n"
+            "\\end{document}\n"
+            "```"
+        )
+        cleaned = compiler.clean_latex_code(raw)
+        self.assertNotIn("<think>", cleaned)
+        self.assertNotIn("plan the LaTeX margins", cleaned)
+        self.assertTrue(cleaned.startswith(r"\documentclass{article}"))
+        self.assertTrue(cleaned.endswith(r"\end{document}"))
 
 
 class TestSkillAndLanguageSorting(unittest.TestCase):
@@ -566,6 +639,11 @@ class TestSkillAndLanguageSorting(unittest.TestCase):
             sanitized_fr["projects"][0]["techStackRefs"],
             ["skill-ml", "skill-arch", "skill-rdb"],
         )
+        # Verify non-target locales were pruned while preserving target locale keys
+        self.assertEqual(
+            [list(item["language"].keys()) for item in sanitized_fr["languages"]],
+            [["fr"], ["fr"], ["fr"]],
+        )
         self.assertEqual(
             [item["language"]["fr"] for item in sanitized_fr["languages"]],
             ["anglais", "français", "portugais"],
@@ -579,6 +657,10 @@ class TestSkillAndLanguageSorting(unittest.TestCase):
         self.assertEqual(
             sanitized_en["projects"][0]["techStackRefs"],
             ["skill-ml", "skill-rdb", "skill-arch"],
+        )
+        self.assertEqual(
+            [list(item["language"].keys()) for item in sanitized_en["languages"]],
+            [["en"], ["en"], ["en"]],
         )
         self.assertEqual(
             [item["language"]["en"] for item in sanitized_en["languages"]],

@@ -10,6 +10,8 @@ import os
 import re
 import subprocess
 
+from src.agents.base import strip_thinking_blocks
+
 _HYPERSAFE_HOOK = (
     r"\AtBeginDocument{\ifdefined\hypersetup"
     r"\hypersetup{pdfcreator={},pdfproducer={}}\fi}"
@@ -78,10 +80,12 @@ class PDFCompiler:
             os.makedirs(self.output_dir)
 
     def clean_latex_code(self, raw_code: str) -> str:
-        """Removes markdown code blocks if the LLM output wrapped the LaTeX code."""
-        code = raw_code.strip()
+        """Remove thinking blocks and markdown code fences from LLM-generated LaTeX."""
+        code = strip_thinking_blocks(raw_code).strip()
         if code.startswith("```latex"):
             code = code[len("```latex"):]
+        elif code.startswith("```tex"):
+            code = code[len("```tex"):]
         elif code.startswith("```"):
             code = code[len("```"):]
 

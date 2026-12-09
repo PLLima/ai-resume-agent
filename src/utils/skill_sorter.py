@@ -12,6 +12,12 @@ _LIGATURE_MAP: dict[str, str] = {
     "æ": "ae",
 }
 
+_LANGUAGE_LABELS: dict[str, str] = {
+    "en": "English (en)",
+    "fr": "French (fr)",
+    "pt-br": "Brazilian Portuguese (pt-br)",
+}
+
 
 def normalize_language_code(target_language: str) -> str:
     """Normalizes language codes (e.g., 'pt', 'pt_BR', 'PT-BR' -> 'pt-br')."""
@@ -19,6 +25,12 @@ def normalize_language_code(target_language: str) -> str:
     if code in ("pt", "pt-br"):
         return "pt-br"
     return code
+
+
+def format_target_language(target_language: str) -> str:
+    """Formats a language code into an explicit display label for LLM prompts."""
+    normalized = normalize_language_code(target_language)
+    return _LANGUAGE_LABELS.get(normalized, normalized)
 
 
 def get_localized_text(value: Any, target_language: str) -> str:
