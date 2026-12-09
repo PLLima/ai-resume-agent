@@ -1,0 +1,275 @@
+"""
+Automated integration tests for the FastAPI Document Studio REST and SSE endpoints.
+"""
+
+import json
+import shutil
+import tempfile
+import unittest
+from typing import Any
+from unittest.mock import MagicMock
+
+from fastapi.testclient import TestClient
+
+from src.api.app import create_app
+from src.api.service import DocumentStudioService
+from src.config import Config
+from src.utils.cloudinary_client import CloudinaryUploadResult
+from src.utils.pdf_compiler import PDFCompiler
+
+_SAMPLE_ONE_PAGE_TEX = (
+    "\\documentclass{article}\n"
+    "\\begin{document}\n"
+    "Pedro Lima -- Software Engineer.\n"
+    "\\end{document}\n"
+)
+
+_SAMPLE_TWO_PAGE_TEX = (
+    "\\documentclass{article}\n"
+    "\\begin{document}\n"
+    "Page 1\n"
+    "\\newpage\n"
+    "Page 2\n"
+    "\\end{document}\n"
+)
+
+
+def _parse_sse_events(raw_body: str) -> list[tuple[str, dict[str, Any]]]:
+    events: list[tuple[str, dict[str, Any]]] = []
+    for block in raw_body.strip().split("\n\n"):
+        if not block.strip():
+            continue
+        event_name = "message"
+        data_line = ""
+        for line in block.splitlines():
+            if line.startswith("event:"):
+                event_name = line[len("event:"):].strip()
+            elif line.startswith("data:"):
+                data_line = line[len("data:"):].strip()
+        if data_line:
+            events.append((event_name, json.loads(data_line)))
+    return events
+
+
+class TestDocumentStudioAPI(unittest.TestCase):
+    """End-to-end API contract tests using FastAPI TestClient and real pdflatex."""
+
+    def setUp(self) -> None:
+        self._tmp_dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self._tmp_dir, True)
+
+        self.mock_db = MagicMock()
+        self.mock_db.get_professional_data.return_value = {
+            "_id": "prof-1",
+            "name": "Pedro Lima",
+            "location": {
+                "en": "Paris Area, France",
+                "fr": "Région parisienne, France",
+            },
+            "contact": {
+                "email": "contact@pllima.com",
+                "phone": "+33 6 00 00 00 00",
+            },
+        }
+        self.mock_db.save_resume.return_value = "resume-id-1"
+        self.mock_db.save_cover_letter.return_value = "cover-id-1"
+
+        self.mock_reasoner = MagicMock()
+        self.mock_reasoner.model_name = "qwen3.5:9b"
+        self.mock_reasoner.analyze_and_filter.return_value = (
+            "[TARGET MATCH] Embedded Linux Project"
+        )
+
+        self.mock_coder = MagicMock()
+        self.mock_coder.model_name = "qwen3.5:9b"
+        self.mock_coder.generate_latex.return_value = _SAMPLE_ONE_PAGE_TEX
+        self.mock_coder.fix_latex.return_value = _SAMPLE_ONE_PAGE_TEX
+
+        self.mock_cloudinary = MagicMock()
+        self.mock_cloudinary.is_configured.return_value = True
+        self.mock_cloudinary.upload_document.return_value = CloudinaryUploadResult(
+            public_id="portfolio/resumes/en/test_resume.pdf",
+            secure_url=(
+                "https://res.cloudinary.com/demo/raw/upload/"
+                "portfolio/resumes/en/test_resume.pdf"
+            ),
+            bytes_uploaded=12345,
+        )
+
+        self.service = DocumentStudioService(
+            db_factory=lambda: self.mock_db,
+            reasoner_factory=lambda: self.mock_reasoner,
+            coder_factory=lambda: self.mock_coder,
+            compiler=PDFCompiler(output_dir=self._tmp_dir),
+            cloudinary_client=self.mock_cloudinary,
+        )
+        self.client = TestClient(create_app(self.service))
+
+    def test_health_endpoint_returns_configuration_snapshot(self) -> None:
+        """Verify GET /api/health reports active model settings and tool availability."""
+        response = self.client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["reasoner_model"], Config.REASONER_MODEL)
+        self.assertEqual(body["coder_model"], Config.CODER_MODEL)
+        self.assertIs(body["cloudinary_configured"], True)
+        self.assertIs(body["pdflatex_available"], True)
+
+    def test_compile_endpoint_serves_pdf_artifact_and_flags_overflow(self) -> None:
+        """Verify POST /api/latex/compile compiles real PDFs and serves them by artifact ID."""
+        response = self.client.post(
+            "/api/latex/compile",
+            json={
+                "latex_code": _SAMPLE_TWO_PAGE_TEX,
+                "document_type": "resume",
+                "language": "en",
+                "strategy": "targeted_resume",
+                "role": "embedded-engineer",
+                "company": "acme",
+                "country": "france",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["success"])
+        self.assertEqual(body["page_count"], 2)
+        self.assertTrue(body["page_overflow"])
+        self.assertIsNotNone(body["artifact_id"])
+
+        pdf_resp = self.client.get(f"/api/artifacts/{body['artifact_id']}/pdf")
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertEqual(pdf_resp.headers["content-type"], "application/pdf")
+        self.assertTrue(pdf_resp.content.startswith(b"%PDF-"))
+
+        missing = self.client.get("/api/artifacts/nonexistent-id/pdf")
+        self.assertEqual(missing.status_code, 404)
+
+    def test_stage1_blueprint_and_stage2_latex_and_fix_loop(self) -> None:
+        """Verify split Stage 1 -> Stage 2 -> AI Fix endpoints work end-to-end."""
+        bp_resp = self.client.post(
+            "/api/pipeline/blueprint",
+            json={
+                "document_type": "resume",
+                "language": "fr",
+                "strategy": "generalist_online_resume",
+                "job_description": "Full stack & embedded Linux internship.",
+            },
+        )
+        self.assertEqual(bp_resp.status_code, 200)
+        bp_body = bp_resp.json()
+        self.assertEqual(bp_body["blueprint"], "[TARGET MATCH] Embedded Linux Project")
+        self.assertEqual(bp_body["resolved_role"], "generalist-software-engineer")
+        self.assertIn(
+            "Full stack & embedded Linux internship.", bp_body["job_description_used"]
+        )
+
+        # Phone must be stripped and non-French locales pruned before Reasoner sees data
+        passed_prof = self.mock_reasoner.analyze_and_filter.call_args.kwargs[
+            "professional_data"
+        ]
+        self.assertNotIn("phone", passed_prof["contact"])
+        self.assertEqual(
+            passed_prof["location"], {"fr": "Région parisienne, France"}
+        )
+
+        latex_resp = self.client.post(
+            "/api/pipeline/latex",
+            json={
+                "blueprint": bp_body["blueprint"],
+                "document_type": "resume",
+                "language": "fr",
+                "strategy": "generalist_online_resume",
+                "compile_pdf": True,
+            },
+        )
+        self.assertEqual(latex_resp.status_code, 200)
+        latex_body = latex_resp.json()
+        self.assertTrue(latex_body["compile_result"]["success"])
+        self.assertEqual(latex_body["compile_result"]["page_count"], 1)
+        self.assertFalse(latex_body["compile_result"]["page_overflow"])
+
+        fix_resp = self.client.post(
+            "/api/latex/fix",
+            json={
+                "latex_code": _SAMPLE_TWO_PAGE_TEX,
+                "error_feedback": "Trim vertical spacing to fit on 1 page.",
+                "document_type": "resume",
+                "language": "fr",
+                "strategy": "targeted_resume",
+                "page_count": 2,
+                "compile_pdf": True,
+            },
+        )
+        self.assertEqual(fix_resp.status_code, 200)
+        fix_body = fix_resp.json()
+        self.assertTrue(fix_body["compile_result"]["success"])
+        self.assertEqual(fix_body["compile_result"]["page_count"], 1)
+        self.assertFalse(fix_body["compile_result"]["page_overflow"])
+
+    def test_stream_pipeline_emits_ordered_sse_events_and_keeps_shared_model_warm(
+        self,
+    ) -> None:
+        """Verify POST /api/pipeline/stream streams status, blueprint, latex, compiled, done."""
+        response = self.client.post(
+            "/api/pipeline/stream",
+            json={
+                "document_type": "resume",
+                "language": "en",
+                "strategy": "targeted_resume",
+                "role": "systems-engineer",
+                "company": "stripe",
+                "country": "ireland",
+                "job_description": "Build low-latency distributed systems.",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("text/event-stream", response.headers["content-type"])
+
+        events = _parse_sse_events(response.text)
+        event_names = [name for name, _ in events]
+        self.assertEqual(
+            event_names,
+            ["status", "blueprint", "status", "latex", "status", "compiled", "done"],
+        )
+
+        # Shared model keeps weights warm after Stage 1 and unloads after Stage 2
+        self.assertEqual(
+            self.mock_reasoner.analyze_and_filter.call_args.kwargs["keep_alive"],
+            Config.OLLAMA_KEEP_ALIVE,
+        )
+        self.assertEqual(
+            self.mock_coder.generate_latex.call_args.kwargs["keep_alive"], 0
+        )
+
+        compiled_payload = dict(events)["compiled"]
+        self.assertTrue(compiled_payload["success"])
+        self.assertEqual(compiled_payload["page_count"], 1)
+
+        # Save the compiled artifact to Cloudinary + MongoDB
+        save_resp = self.client.post(
+            "/api/documents/save",
+            json={
+                "professional_id": "prof-1",
+                "document_type": "resume",
+                "language": "en",
+                "strategy": "targeted_resume",
+                "role": "systems-engineer",
+                "company": "stripe",
+                "country": "ireland",
+                "blueprint": "[TARGET MATCH] Embedded Linux Project",
+                "latex_code": compiled_payload["sanitized_latex"],
+                "artifact_id": compiled_payload["artifact_id"],
+                "upload_to_cloudinary": True,
+            },
+        )
+        self.assertEqual(save_resp.status_code, 200)
+        save_body = save_resp.json()
+        self.assertEqual(save_body["record_id"], "resume-id-1")
+        self.assertTrue(save_body["uploaded_to_cloudinary"])
+        self.assertTrue(save_body["pdf_url"].startswith("https://res.cloudinary.com/"))
+        self.mock_db.save_resume.assert_called_once()
+
+
+if __name__ == "__main__":
+    unittest.main()

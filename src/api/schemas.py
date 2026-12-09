@@ -1,0 +1,150 @@
+"""
+Pydantic v2 request and response schemas for the FastAPI Document Studio API.
+"""
+
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+DocumentType = Literal["resume", "cover_letter"]
+StrategyType = Literal[
+    "targeted_resume",
+    "networking_resume",
+    "master_cv",
+    "generalist_online_resume",
+]
+ProfilePhotoType = Literal["ProfilePhoto.jpg", "ProfilePhoto_light.jpg"]
+
+
+class DiagnosticSchema(BaseModel):
+    """Single parsed pdflatex error or warning for editor line markers."""
+
+    message: str
+    line: int | None = None
+    severity: str = "error"
+
+
+class HealthResponse(BaseModel):
+    """Runtime readiness snapshot for the desktop client."""
+
+    status: Literal["ok"] = "ok"
+    reasoner_model: str
+    coder_model: str
+    reasoner_think: bool
+    coder_think: bool
+    ollama_num_ctx: int
+    pdflatex_available: bool
+    cloudinary_configured: bool
+
+
+class GenerateRequest(BaseModel):
+    """Input payload for full pipeline execution or Stage 1 blueprint generation."""
+
+    document_type: DocumentType = "resume"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    strategy: StrategyType = "targeted_resume"
+    role: str | None = None
+    company: str = "unknown-company"
+    country: str = "unknown-country"
+    profile_photo: ProfilePhotoType | None = None
+    job_description: str = ""
+    professional_id: str | None = None
+
+
+class BlueprintResponse(BaseModel):
+    """Output of Stage 1 (Reasoner) suitable for optional editing before Stage 2."""
+
+    professional_id: str | None = None
+    blueprint: str
+    resolved_role: str
+    job_description_used: str
+    language: str
+    strategy: StrategyType
+    document_type: DocumentType
+
+
+class CompileLatexRequest(BaseModel):
+    """Input payload for compiling raw or user-edited LaTeX locally."""
+
+    latex_code: str = Field(..., min_length=1)
+    document_type: DocumentType = "resume"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    strategy: StrategyType = "targeted_resume"
+    role: str = "role"
+    company: str = "unknown-company"
+    country: str = "unknown-country"
+
+
+class CompileResponse(BaseModel):
+    """Structured outcome of local pdflatex compilation."""
+
+    artifact_id: str | None = None
+    success: bool
+    pdf_path: str
+    tex_path: str
+    sanitized_latex: str
+    log_output: str
+    diagnostics: list[DiagnosticSchema]
+    page_count: int | None = None
+    page_overflow: bool = False
+
+
+class GenerateLatexRequest(BaseModel):
+    """Input payload for Stage 2 LaTeX generation from an approved blueprint."""
+
+    blueprint: str = Field(..., min_length=1)
+    document_type: DocumentType = "resume"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    strategy: StrategyType = "targeted_resume"
+    role: str = "role"
+    company: str = "unknown-company"
+    country: str = "unknown-country"
+    profile_photo: ProfilePhotoType | None = None
+    compile_pdf: bool = True
+
+
+class FixLatexRequest(BaseModel):
+    """Input payload for repairing LaTeX compile errors or page overflows via AI."""
+
+    latex_code: str = Field(..., min_length=1)
+    error_feedback: str = Field(..., min_length=1)
+    document_type: DocumentType = "resume"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    strategy: StrategyType = "targeted_resume"
+    role: str = "role"
+    company: str = "unknown-company"
+    country: str = "unknown-country"
+    profile_photo: ProfilePhotoType | None = None
+    page_count: int | None = None
+    compile_pdf: bool = True
+
+
+class LatexGenerationResponse(BaseModel):
+    """Response carrying generated/repaired LaTeX and optional compilation metadata."""
+
+    latex_code: str
+    compile_result: CompileResponse | None = None
+
+
+class SaveDocumentRequest(BaseModel):
+    """Input payload for persisting an approved PDF to Cloudinary and MongoDB."""
+
+    professional_id: str | None = None
+    document_type: DocumentType = "resume"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    strategy: StrategyType = "targeted_resume"
+    role: str = "role"
+    company: str = "unknown-company"
+    country: str = "unknown-country"
+    blueprint: str = ""
+    latex_code: str = Field(..., min_length=1)
+    artifact_id: str = Field(..., min_length=1)
+    upload_to_cloudinary: bool = True
+
+
+class SaveDocumentResponse(BaseModel):
+    """Persistence confirmation returned after saving a finalized document."""
+
+    record_id: str
+    pdf_url: str
+    uploaded_to_cloudinary: bool

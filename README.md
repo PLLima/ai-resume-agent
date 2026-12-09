@@ -31,7 +31,9 @@ The architecture supports five distinct document strategies:
 - **Target-Language Alphabetical Sorting:** `src/utils/skill_sorter.py` and strategy directives enforce strict case-insensitive, accent-aware (NFKD) alphabetical sorting in the target language (`en`, `fr`, `pt-br`) across all skill categories, `techStackRefs`, and Spoken Languages.
 - **MongoDB Baseline Singleton Retention:** `src/db/client.py` guarantees strictly 1 `master_cv` and 1 `generalist_online_resume` per `(professionalId, targetLanguage)` by replacing prior modern (`templateUsed`) and legacy (`targetRole`) baseline records and logging or cleaning up superseded PDF URLs, while keeping `targeted_resume`, `networking_resume`, and `cover_letter` strictly append-only.
 - **Standardized Header Styling:** Across all resume strategies, the candidate's full name in the header is rendered strictly in standard black (`\textbf{...}`), reserving `primary` exclusively for section headings, section rules, and the circular profile photo border.
-- **Deterministic PDF Metadata Stripping:** `src/utils/pdf_compiler.py` (`strip_latex_metadata`) automatically and idempotently injects `\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, and `\AtBeginDocument{\ifdefined\hypersetup\hypersetup{pdfcreator={},pdfproducer={}}\fi}` before `\begin{document}` to prevent leaking build timestamps, OS details, filesystem paths, or TeX toolchain versions.
+- **Deterministic PDF Metadata Stripping, Diagnostics & Page-Count Guard:** `src/utils/pdf_compiler.py` (`strip_latex_metadata`, `compile_detailed`) idempotently injects `\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, and `\AtBeginDocument{\ifdefined\hypersetup\hypersetup{pdfcreator={},pdfproducer={}}\fi}` before `\begin{document}`, parses `pdflatex` error line diagnostics, counts compiled pages (flagging 1-page overflows), and supports AI-assisted LaTeX repair (`CoderAgent.fix_latex`).
+- **Cloudinary Raw PDF Publishing & Cleanup:** `src/utils/cloudinary_client.py` uploads compiled PDFs using `resource_type="raw"` under `portfolio/{resumes|cover-letters}/{lang}/`, strips version numbers from delivery URLs, and connects to `DatabaseClient` to clean up superseded baseline singletons when Cloudinary credentials are configured in `.env`.
+- **FastAPI REST & SSE Backend:** `src/api/` exposes typed endpoints for Stage 1 blueprint editing, Stage 2 LaTeX generation, real-time SSE streaming (`/api/pipeline/stream`), local recompilation, AI error/overflow repair, opaque artifact PDF streaming, and MongoDB/Cloudinary persistence.
 - **Config-Driven Strategy:** AI models are decoupled from agent logic via the `BaseAgent` interface, allowing provider transitions (e.g., Ollama, Gemini) via `.env`. The prompt engine dynamically applies linguistic, typographical, and structural rules per document type and strategy.
 - **Configurable Photo Assets:** Strategy-aware profile image selection between high-resolution `ProfilePhoto.jpg` (archival/print) and compressed, EXIF-stripped `ProfilePhoto_light.jpg` (ATS portals and public web downloads).
 - **Geographical Standard Adaptation:** Dynamic switching between Anglo-Saxon Standard (no photograph, no personal details, no interests, metric focus) and Continental Standard (circular photo, FontAwesome icons, mandatory interests section, compact spacing).
@@ -62,13 +64,13 @@ pip install -r requirements.txt
 ```
 
 ### Run the CLI
-Generate resumes or cover letters with optional target parameters, strategies, and profile photo assets:
+Generate resumes or cover letters with optional target parameters, full job description text/files, strategies, and profile photo assets:
 ```bash
-python src/main.py [document_type] [language] --role [role] --company [company] --country [country] --strategy [strategy] --profile-photo [asset]
+python src/main.py [document_type] [language] --role [role] --company [company] --country [country] --strategy [strategy] --profile-photo [asset] --jd-file [path/to/jd.txt]
 
 # Examples:
-# Targeted ATS Resume (Default strategy)
-python src/main.py resume en --role software-engineer --company amazon --country germany --strategy targeted_resume
+# Targeted ATS Resume with a real job description file (Default strategy)
+python src/main.py resume en --role software-engineer --company amazon --country germany --strategy targeted_resume --jd-file job_posting.txt
 
 # Networking In-Person Resume
 python src/main.py resume en --strategy networking_resume
@@ -81,6 +83,12 @@ python src/main.py resume en --strategy generalist_online_resume --profile-photo
 
 # Tailored Cover Letter
 python src/main.py cover_letter fr --role data-scientist --company google --country france
+```
+
+### Run the Local FastAPI Server
+Start the typed HTTP + SSE backend (interactive Swagger docs available at `http://127.0.0.1:8000/docs`):
+```bash
+uvicorn src.api.app:app --host 127.0.0.1 --port 8000 --reload
 ```
 
 The generated LaTeX source and compiled PDF are saved in a Cloudinary-compatible, language-aware folder structure inside `output/` (e.g., `output/resumes/en/2026-09-04_14-30-00_software-engineer_amazon_germany_en_resume.pdf`).
