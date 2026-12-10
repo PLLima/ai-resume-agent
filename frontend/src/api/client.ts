@@ -66,7 +66,9 @@ async function parseJsonResponse<T>(response: Response): Promise<T> {
       }
     }
     const maybeStaleBackend =
-      (response.status === 404 && response.url.includes('/api/jd/extract-image')) ||
+      (response.status === 404 &&
+        (response.url.includes('/api/jd/extract-image') ||
+          response.url.includes('/api/pipeline/latex/stream'))) ||
       (response.status === 422 && detail.includes('body.strategy'));
     if (maybeStaleBackend) {
       detail = `${detail} (Restart the local FastAPI backend / Tauri window to load the latest backend routes.)`;
@@ -275,7 +277,48 @@ export class StudioApiClient {
     onEvent: (event: StreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    return this.streamSsePost('/api/pipeline/latex/stream', payload, onEvent, signal);
+    try {
+      await this.streamSsePost(
+        '/api/pipeline/latex/stream',
+        payload,
+        onEvent,
+        signal,
+      );
+    } catch (err) {
+      // Graceful fallback when connected to an older FastAPI instance that only
+      // exposes synchronous POST /api/pipeline/latex (prevents opaque 404 Not Found).
+      if (err instanceof ApiError && err.status === 404) {
+        const result = await this.generateLatex(payload, signal);
+        onEvent({
+          event: 'latex',
+          data: {
+            document_type: payload.document_type,
+            language: payload.language,
+            latex_code: result.latex_code,
+          },
+        });
+        if (result.compile_result) {
+          onEvent({
+            event: 'compiled',
+            data: {
+              ...result.compile_result,
+              document_type: payload.document_type,
+              language: payload.language,
+            },
+          });
+        }
+        onEvent({
+          event: 'done',
+          data: {
+            success: result.compile_result?.success ?? true,
+            document_types: [payload.document_type],
+            languages: [payload.language],
+          },
+        });
+        return;
+      }
+      throw err;
+    }
   }
 
   public async compileLatex(

@@ -327,4 +327,59 @@ describe('StudioApiClient', () => {
 
     vi.unstubAllGlobals();
   });
+
+  it('falls back from 404 /api/pipeline/latex/stream to POST /api/pipeline/latex', async () => {
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValueOnce(
+        new Response(JSON.stringify({ detail: 'Not Found' }), {
+          status: 404,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(
+          JSON.stringify({
+            latex_code: '\\documentclass{article}\\begin{document}OK\\end{document}',
+            compile_result: {
+              artifact_id: 'art-fallback',
+              success: true,
+              pdf_path: 'output/cover-letters/en/cl.pdf',
+              tex_path: 'output/cover-letters/en/cl.tex',
+              sanitized_latex:
+                '\\documentclass{article}\\begin{document}OK\\end{document}',
+              log_output: 'OK',
+              diagnostics: [],
+              page_count: 1,
+              page_overflow: false,
+            },
+          }),
+          {
+            status: 200,
+            headers: { 'Content-Type': 'application/json' },
+          },
+        ),
+      );
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new StudioApiClient('http://127.0.0.1:8000');
+    const received: StreamEvent[] = [];
+    await client.streamGenerateLatex(
+      {
+        blueprint: 'Cover Letter Blueprint',
+        document_type: 'cover_letter',
+        language: 'en',
+        strategy: 'targeted_resume',
+        role: 'Quant Analyst',
+        company: 'JPMorganChase',
+        country: 'France',
+        compile_pdf: true,
+      },
+      (evt) => received.push(evt),
+    );
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(received.map((e) => e.event)).toEqual(['latex', 'compiled', 'done']);
+    vi.unstubAllGlobals();
+  });
 });
