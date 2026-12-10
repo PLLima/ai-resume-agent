@@ -37,6 +37,7 @@ import { StudioHeader } from './components/StudioHeader';
 import { useSystemTheme } from './hooks/useSystemTheme';
 import { fileToDataUrl } from './utils/fileEncoding';
 import {
+  ALL_BASELINE_LANGUAGES,
   type StudioFormState,
   getMissingRequiredFields,
 } from './utils/formValidation';
@@ -44,6 +45,12 @@ import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
 type SplitMode = 'split' | 'editor' | 'preview';
+type WorkspaceSlotKey =
+  | 'resume'
+  | 'cover_letter'
+  | 'baseline:en'
+  | 'baseline:fr'
+  | 'baseline:pt-br';
 
 interface DocumentSlotState {
   blueprint: string;
@@ -64,7 +71,7 @@ const INITIAL_FORM: StudioFormState = {
   includeCoverLetter: false,
   networkingHandout: false,
   baselineStrategy: 'generalist_online_resume',
-  baselineLanguage: 'en',
+  baselineLanguages: [...ALL_BASELINE_LANGUAGES],
   role: '',
   company: '',
   country: '',
@@ -82,8 +89,42 @@ function createEmptyDocSlot(): DocumentSlotState {
   };
 }
 
-function getDocumentLabel(docType: DocumentType): string {
-  return docType === 'resume' ? 'Resume' : 'Cover Letter';
+function baselineSlotKey(lang: LanguageCode): WorkspaceSlotKey {
+  return `baseline:${lang}`;
+}
+
+function isBaselineSlot(slot: WorkspaceSlotKey): boolean {
+  return slot.startsWith('baseline:');
+}
+
+function getSlotDocumentType(slot: WorkspaceSlotKey): DocumentType {
+  return slot === 'cover_letter' ? 'cover_letter' : 'resume';
+}
+
+function getSlotLanguage(
+  slot: WorkspaceSlotKey,
+  resolvedAppLanguage: LanguageCode,
+): LanguageCode {
+  if (slot === 'baseline:en') {
+    return 'en';
+  }
+  if (slot === 'baseline:fr') {
+    return 'fr';
+  }
+  if (slot === 'baseline:pt-br') {
+    return 'pt-br';
+  }
+  return resolvedAppLanguage;
+}
+
+function getSlotDisplayLabel(slot: WorkspaceSlotKey): string {
+  if (slot === 'resume') {
+    return 'Resume';
+  }
+  if (slot === 'cover_letter') {
+    return 'Cover Letter';
+  }
+  return slot.replace('baseline:', '').toUpperCase();
 }
 
 function deriveDocumentMode(form: StudioFormState): DocumentMode {
@@ -103,7 +144,7 @@ export function App({ api = studioApi }: AppProps) {
   const [checkingHealth, setCheckingHealth] = useState(false);
 
   const [form, setForm] = useState<StudioFormState>(INITIAL_FORM);
-  const [activeDocument, setActiveDocument] = useState<DocumentType>('resume');
+  const [activeSlot, setActiveSlot] = useState<WorkspaceSlotKey>('resume');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('blueprint');
   const [splitMode, setSplitMode] = useState<SplitMode>('split');
   const [isBusy, setIsBusy] = useState(false);
@@ -115,17 +156,25 @@ export function App({ api = studioApi }: AppProps) {
   const [resolvedRole, setResolvedRole] = useState<string>('role');
   const [strategyResolution, setStrategyResolution] =
     useState<StrategyResolution | null>(null);
-  const [docs, setDocs] = useState<Record<DocumentType, DocumentSlotState>>({
+  const [docs, setDocs] = useState<Record<WorkspaceSlotKey, DocumentSlotState>>({
     resume: createEmptyDocSlot(),
     cover_letter: createEmptyDocSlot(),
+    'baseline:en': createEmptyDocSlot(),
+    'baseline:fr': createEmptyDocSlot(),
+    'baseline:pt-br': createEmptyDocSlot(),
   });
 
   const abortRef = useRef<AbortController | null>(null);
-  const activeDocRef = useRef<DocumentType>(activeDocument);
+  const activeSlotRef = useRef<WorkspaceSlotKey>(activeSlot);
+  const workflowModeRef = useRef(form.workflowMode);
 
   useEffect(() => {
-    activeDocRef.current = activeDocument;
-  }, [activeDocument]);
+    activeSlotRef.current = activeSlot;
+  }, [activeSlot]);
+
+  useEffect(() => {
+    workflowModeRef.current = form.workflowMode;
+  }, [form.workflowMode]);
 
   const loadHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -149,12 +198,12 @@ export function App({ api = studioApi }: AppProps) {
 
   const updateDoc = useCallback(
     (
-      docType: DocumentType,
+      slotKey: WorkspaceSlotKey,
       updater: (prev: DocumentSlotState) => DocumentSlotState,
     ) => {
       setDocs((prev) => ({
         ...prev,
-        [docType]: updater(prev[docType]),
+        [slotKey]: updater(prev[slotKey]),
       }));
     },
     [],
@@ -165,11 +214,21 @@ export function App({ api = studioApi }: AppProps) {
     setForm(next);
 
     if (next.workflowMode === 'baseline') {
-      setActiveDocument('resume');
-    } else if (next.includeResume && !next.includeCoverLetter) {
-      setActiveDocument('resume');
+      const activeLang = isBaselineSlot(activeSlot)
+        ? getSlotLanguage(activeSlot, 'en')
+        : null;
+      if (!activeLang || !next.baselineLanguages.includes(activeLang)) {
+        setActiveSlot(baselineSlotKey(next.baselineLanguages[0] ?? 'en'));
+      }
+      return;
+    }
+
+    if (next.includeResume && !next.includeCoverLetter) {
+      setActiveSlot('resume');
     } else if (!next.includeResume && next.includeCoverLetter) {
-      setActiveDocument('cover_letter');
+      setActiveSlot('cover_letter');
+    } else if (isBaselineSlot(activeSlot)) {
+      setActiveSlot('resume');
     }
   };
 
@@ -181,10 +240,10 @@ export function App({ api = studioApi }: AppProps) {
           ? 'networking_resume'
           : 'targeted_resume');
 
-  const effectiveLanguage: LanguageCode =
-    form.workflowMode === 'baseline'
-      ? form.baselineLanguage
-      : strategyResolution?.resolved_language ?? 'en';
+  const resolvedAppLanguage: LanguageCode =
+    strategyResolution?.resolved_language ?? 'en';
+  const activeDocType = getSlotDocumentType(activeSlot);
+  const activeSlotLanguage = getSlotLanguage(activeSlot, resolvedAppLanguage);
 
   const effectiveCompany =
     form.workflowMode === 'baseline'
@@ -197,11 +256,13 @@ export function App({ api = studioApi }: AppProps) {
       : form.country.trim() || 'unknown-country';
 
   const effectiveRole =
-    form.workflowMode === 'baseline' ? resolvedRole : form.role.trim() || resolvedRole;
+    form.workflowMode === 'baseline'
+      ? resolvedRole
+      : form.role.trim() || resolvedRole;
 
   const applyCompileOutcome = useCallback(
-    (docType: DocumentType, result: CompileResponse | null) => {
-      updateDoc(docType, (prev) => {
+    (slotKey: WorkspaceSlotKey, result: CompileResponse | null) => {
+      updateDoc(slotKey, (prev) => {
         if (!result) {
           return { ...prev, compileResult: null };
         }
@@ -220,12 +281,17 @@ export function App({ api = studioApi }: AppProps) {
   const buildGenerateRequest = (
     overrideMode?: DocumentMode,
     overrideStrategy?: RequestedStrategyType,
+    overrideBaselineLang?: LanguageCode,
   ): GenerateRequest => {
     if (form.workflowMode === 'baseline') {
+      const targetLangs = overrideBaselineLang
+        ? [overrideBaselineLang]
+        : form.baselineLanguages;
       return {
         document_type: 'resume',
         document_mode: 'resume',
-        language: form.baselineLanguage,
+        language: targetLangs[0] ?? 'en',
+        languages: targetLangs,
         strategy: overrideStrategy ?? form.baselineStrategy,
         role: null,
         company: 'none',
@@ -353,51 +419,89 @@ export function App({ api = studioApi }: AppProps) {
     }
   };
 
+  const resolveEventSlot = (
+    docType?: DocumentType,
+    language?: LanguageCode,
+  ): WorkspaceSlotKey => {
+    if (workflowModeRef.current === 'baseline') {
+      if (language) {
+        return baselineSlotKey(language);
+      }
+      return isBaselineSlot(activeSlotRef.current)
+        ? activeSlotRef.current
+        : 'baseline:en';
+    }
+    if (docType) {
+      return docType;
+    }
+    return isBaselineSlot(activeSlotRef.current)
+      ? 'resume'
+      : activeSlotRef.current;
+  };
+
   const handleStreamEvent = (evt: StreamEvent) => {
     if (evt.event === 'status') {
-      if (evt.data.document_type) {
-        setActiveDocument(evt.data.document_type);
+      if (evt.data.document_type || evt.data.language) {
+        setActiveSlot(
+          resolveEventSlot(evt.data.document_type, evt.data.language),
+        );
       }
       setStatusMessage(evt.data.message);
     } else if (evt.event === 'strategy') {
       setStrategyResolution(evt.data);
     } else if (evt.event === 'blueprint') {
-      const targetDoc = evt.data.document_type;
+      const targetSlot = resolveEventSlot(
+        evt.data.document_type,
+        evt.data.language,
+      );
       setProfessionalId(evt.data.professional_id);
       setResolvedRole(evt.data.resolved_role);
       if (evt.data.strategy_resolution) {
         setStrategyResolution(evt.data.strategy_resolution);
       }
-      setActiveDocument(targetDoc);
-      updateDoc(targetDoc, (prev) => ({
+      setActiveSlot(targetSlot);
+      updateDoc(targetSlot, (prev) => ({
         ...prev,
         blueprint: evt.data.blueprint,
         saveResult: null,
       }));
     } else if (evt.event === 'latex') {
-      const targetDoc = evt.data.document_type ?? activeDocRef.current;
-      setActiveDocument(targetDoc);
-      updateDoc(targetDoc, (prev) => ({
+      const targetSlot = resolveEventSlot(
+        evt.data.document_type,
+        evt.data.language,
+      );
+      setActiveSlot(targetSlot);
+      updateDoc(targetSlot, (prev) => ({
         ...prev,
         latexCode: evt.data.latex_code,
       }));
       setActiveTab('latex');
     } else if (evt.event === 'compiled') {
-      const targetDoc = evt.data.document_type ?? activeDocRef.current;
-      setActiveDocument(targetDoc);
-      applyCompileOutcome(targetDoc, evt.data);
+      const targetSlot = resolveEventSlot(
+        evt.data.document_type,
+        evt.data.language,
+      );
+      setActiveSlot(targetSlot);
+      applyCompileOutcome(targetSlot, evt.data);
       setActiveTab('latex');
     } else if (evt.event === 'done') {
+      const langCount = evt.data.languages?.length ?? 1;
       const generatedBoth = (evt.data.document_types?.length ?? 0) > 1;
       if (evt.data.success) {
-        setStatusMessage(
-          generatedBoth
-            ? 'Resume and Cover Letter compiled to PDF.'
-            : 'Pipeline completed and compiled to PDF.',
-        );
+        if (langCount > 1 && evt.data.languages) {
+          setStatusMessage(
+            `Compiled ${evt.data.languages.map((l) => l.toUpperCase()).join(', ')} PDFs.`,
+          );
+        } else {
+          setStatusMessage(
+            generatedBoth
+              ? 'Resume and Cover Letter compiled to PDF.'
+              : 'Pipeline completed and compiled to PDF.',
+          );
+        }
       } else {
         setStatusMessage(
-          generatedBoth
+          generatedBoth || langCount > 1
             ? 'Finished with LaTeX compilation errors on one or more documents.'
             : 'Pipeline completed with LaTeX compilation errors.',
         );
@@ -413,19 +517,21 @@ export function App({ api = studioApi }: AppProps) {
     }
     const controller = startOperation();
     const request = buildGenerateRequest();
-    const targets: DocumentType[] =
-      request.document_mode === 'both'
-        ? ['resume', 'cover_letter']
-        : [request.document_type ?? 'resume'];
+    const targetSlots: WorkspaceSlotKey[] =
+      form.workflowMode === 'baseline'
+        ? form.baselineLanguages.map(baselineSlotKey)
+        : request.document_mode === 'both'
+          ? ['resume', 'cover_letter']
+          : [request.document_type ?? 'resume'];
 
-    setActiveDocument(targets[0]);
+    setActiveSlot(targetSlots[0]);
     setStrategyResolution(null);
-    for (const target of targets) {
-      updateDoc(target, (prev) => ({ ...prev, saveResult: null }));
+    for (const slot of targetSlots) {
+      updateDoc(slot, (prev) => ({ ...prev, saveResult: null }));
     }
     setStatusMessage(
       form.workflowMode === 'baseline'
-        ? 'Starting baseline generation pipeline...'
+        ? `Starting baseline pipeline (${form.baselineLanguages.map((l) => l.toUpperCase()).join(', ')})...`
         : 'Researching company profile and starting pipeline...',
     );
 
@@ -446,11 +552,41 @@ export function App({ api = studioApi }: AppProps) {
     }
     const controller = startOperation();
     setActiveTab('blueprint');
-    const mode = deriveDocumentMode(form);
 
     try {
+      if (form.workflowMode === 'baseline') {
+        for (const lang of form.baselineLanguages) {
+          const slot = baselineSlotKey(lang);
+          setActiveSlot(slot);
+          setStatusMessage(
+            `Drafting Stage 1 blueprint (${lang.toUpperCase()})...`,
+          );
+          const res = await api.generateBlueprint(
+            buildGenerateRequest('resume', form.baselineStrategy, lang),
+            controller.signal,
+          );
+          setProfessionalId(res.professional_id);
+          setResolvedRole(res.resolved_role);
+          if (res.strategy_resolution) {
+            setStrategyResolution(res.strategy_resolution);
+          }
+          updateDoc(slot, (prev) => ({
+            ...prev,
+            blueprint: res.blueprint,
+            saveResult: null,
+          }));
+        }
+        setStatusMessage(
+          form.baselineLanguages.length > 1
+            ? 'All selected baseline blueprints are ready.'
+            : 'Stage 1 blueprint ready. Review or edit, then run Stage 2.',
+        );
+        return;
+      }
+
+      const mode = deriveDocumentMode(form);
       if (mode === 'both') {
-        setActiveDocument('resume');
+        setActiveSlot('resume');
         setStatusMessage('Drafting Stage 1 blueprint for Resume...');
         const resumeRes = await api.generateBlueprint(
           buildGenerateRequest('resume'),
@@ -467,8 +603,10 @@ export function App({ api = studioApi }: AppProps) {
           saveResult: null,
         }));
 
-        setActiveDocument('cover_letter');
-        setStatusMessage('Drafting aligned Stage 1 blueprint for Cover Letter...');
+        setActiveSlot('cover_letter');
+        setStatusMessage(
+          'Drafting aligned Stage 1 blueprint for Cover Letter...',
+        );
         const clReq = buildGenerateRequest('cover_letter', resumeRes.strategy);
         clReq.language = resumeRes.language;
         clReq.job_description = [
@@ -487,14 +625,14 @@ export function App({ api = studioApi }: AppProps) {
           'Resume and Cover Letter blueprints ready. Review or switch tabs, then generate LaTeX.',
         );
       } else {
-        const targetDoc: DocumentType =
+        const targetSlot: WorkspaceSlotKey =
           mode === 'cover_letter' ? 'cover_letter' : 'resume';
-        setActiveDocument(targetDoc);
+        setActiveSlot(targetSlot);
         setStatusMessage(
-          `Running Stage 1 (Reasoner) for ${getDocumentLabel(targetDoc)}...`,
+          `Running Stage 1 (Reasoner) for ${getSlotDisplayLabel(targetSlot)}...`,
         );
         const res = await api.generateBlueprint(
-          buildGenerateRequest(targetDoc),
+          buildGenerateRequest(targetSlot),
           controller.signal,
         );
         setProfessionalId(res.professional_id);
@@ -502,7 +640,7 @@ export function App({ api = studioApi }: AppProps) {
         if (res.strategy_resolution) {
           setStrategyResolution(res.strategy_resolution);
         }
-        updateDoc(targetDoc, (prev) => ({
+        updateDoc(targetSlot, (prev) => ({
           ...prev,
           blueprint: res.blueprint,
           saveResult: null,
@@ -522,24 +660,24 @@ export function App({ api = studioApi }: AppProps) {
     }
   };
 
-  const currentDoc = docs[activeDocument];
+  const currentDoc = docs[activeSlot];
 
   const handleGenerateLatexFromBlueprint = async () => {
     if (!currentDoc.blueprint.trim()) {
       return;
     }
-    const targetDoc = activeDocument;
+    const targetSlot = activeSlot;
     const controller = startOperation();
     setStatusMessage(
-      `Running Stage 2 (Coder) for ${getDocumentLabel(targetDoc)}...`,
+      `Running Stage 2 (Coder) for ${getSlotDisplayLabel(targetSlot)}...`,
     );
     setActiveTab('latex');
     try {
       const res = await api.generateLatex(
         {
           blueprint: currentDoc.blueprint,
-          document_type: targetDoc,
-          language: effectiveLanguage,
+          document_type: getSlotDocumentType(targetSlot),
+          language: getSlotLanguage(targetSlot, resolvedAppLanguage),
           strategy: effectiveStrategy,
           role: effectiveRole,
           company: effectiveCompany,
@@ -548,13 +686,13 @@ export function App({ api = studioApi }: AppProps) {
         },
         controller.signal,
       );
-      updateDoc(targetDoc, (prev) => ({
+      updateDoc(targetSlot, (prev) => ({
         ...prev,
         latexCode: res.latex_code,
         saveResult: null,
       }));
-      applyCompileOutcome(targetDoc, res.compile_result);
-      setStatusMessage(`${getDocumentLabel(targetDoc)} LaTeX compiled.`);
+      applyCompileOutcome(targetSlot, res.compile_result);
+      setStatusMessage(`${getSlotDisplayLabel(targetSlot)} LaTeX compiled.`);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(
@@ -570,17 +708,17 @@ export function App({ api = studioApi }: AppProps) {
     if (!currentDoc.latexCode.trim()) {
       return;
     }
-    const targetDoc = activeDocument;
+    const targetSlot = activeSlot;
     const controller = startOperation();
     setStatusMessage(
-      `Compiling ${getDocumentLabel(targetDoc)} LaTeX with pdflatex...`,
+      `Compiling ${getSlotDisplayLabel(targetSlot)} LaTeX with pdflatex...`,
     );
     try {
       const res = await api.compileLatex(
         {
           latex_code: currentDoc.latexCode,
-          document_type: targetDoc,
-          language: effectiveLanguage,
+          document_type: getSlotDocumentType(targetSlot),
+          language: getSlotLanguage(targetSlot, resolvedAppLanguage),
           strategy: effectiveStrategy,
           role: effectiveRole,
           company: effectiveCompany,
@@ -588,10 +726,10 @@ export function App({ api = studioApi }: AppProps) {
         },
         controller.signal,
       );
-      applyCompileOutcome(targetDoc, res);
+      applyCompileOutcome(targetSlot, res);
       setStatusMessage(
         res.success
-          ? `${getDocumentLabel(targetDoc)} compiled (${res.page_count ?? '?'} page${res.page_count === 1 ? '' : 's'}).`
+          ? `${getSlotDisplayLabel(targetSlot)} compiled (${res.page_count ?? '?'} page${res.page_count === 1 ? '' : 's'}).`
           : `Compilation reported ${res.diagnostics.length} error(s).`,
       );
     } catch (err) {
@@ -609,18 +747,18 @@ export function App({ api = studioApi }: AppProps) {
     if (!currentDoc.latexCode.trim() || !currentDoc.fixFeedback.trim()) {
       return;
     }
-    const targetDoc = activeDocument;
+    const targetSlot = activeSlot;
     const controller = startOperation();
     setStatusMessage(
-      `Repairing ${getDocumentLabel(targetDoc)} LaTeX with Coder...`,
+      `Repairing ${getSlotDisplayLabel(targetSlot)} LaTeX with Coder...`,
     );
     try {
       const res = await api.fixLatex(
         {
           latex_code: currentDoc.latexCode,
           error_feedback: currentDoc.fixFeedback,
-          document_type: targetDoc,
-          language: effectiveLanguage,
+          document_type: getSlotDocumentType(targetSlot),
+          language: getSlotLanguage(targetSlot, resolvedAppLanguage),
           strategy: effectiveStrategy,
           role: effectiveRole,
           company: effectiveCompany,
@@ -630,14 +768,14 @@ export function App({ api = studioApi }: AppProps) {
         },
         controller.signal,
       );
-      updateDoc(targetDoc, (prev) => ({ ...prev, latexCode: res.latex_code }));
-      applyCompileOutcome(targetDoc, res.compile_result);
+      updateDoc(targetSlot, (prev) => ({ ...prev, latexCode: res.latex_code }));
+      applyCompileOutcome(targetSlot, res.compile_result);
       if (res.compile_result?.success && !res.compile_result.page_overflow) {
-        updateDoc(targetDoc, (prev) => ({ ...prev, fixFeedback: '' }));
+        updateDoc(targetSlot, (prev) => ({ ...prev, fixFeedback: '' }));
       }
       setStatusMessage(
         res.compile_result?.success
-          ? `${getDocumentLabel(targetDoc)} repaired and recompiled.`
+          ? `${getSlotDisplayLabel(targetSlot)} repaired and recompiled.`
           : 'Repair finished, but compilation still reported errors.',
       );
     } catch (err) {
@@ -651,19 +789,20 @@ export function App({ api = studioApi }: AppProps) {
     }
   };
 
-  const persistSingleDocument = async (
-    targetDoc: DocumentType,
+  const persistSingleSlot = async (
+    targetSlot: WorkspaceSlotKey,
     signal: AbortSignal,
+    triggerPortfolioDeploy = true,
   ): Promise<SaveDocumentResponse | null> => {
-    const slot = docs[targetDoc];
+    const slot = docs[targetSlot];
     if (!slot.compileResult?.artifact_id || !slot.latexCode.trim()) {
       return null;
     }
     const res = await api.saveDocument(
       {
         professional_id: professionalId,
-        document_type: targetDoc,
-        language: effectiveLanguage,
+        document_type: getSlotDocumentType(targetSlot),
+        language: getSlotLanguage(targetSlot, resolvedAppLanguage),
         strategy: effectiveStrategy,
         role: effectiveRole,
         company: effectiveCompany,
@@ -672,11 +811,11 @@ export function App({ api = studioApi }: AppProps) {
         latex_code: slot.latexCode,
         artifact_id: slot.compileResult.artifact_id,
         upload_to_cloudinary: true,
-        trigger_portfolio_deploy: true,
+        trigger_portfolio_deploy: triggerPortfolioDeploy,
       },
       signal,
     );
-    updateDoc(targetDoc, (prev) => ({ ...prev, saveResult: res }));
+    updateDoc(targetSlot, (prev) => ({ ...prev, saveResult: res }));
     return res;
   };
 
@@ -684,14 +823,14 @@ export function App({ api = studioApi }: AppProps) {
     if (!currentDoc.compileResult?.artifact_id || !currentDoc.latexCode.trim()) {
       return;
     }
-    const targetDoc = activeDocument;
+    const targetSlot = activeSlot;
     const controller = startOperation();
     setStatusMessage(
-      `Publishing ${getDocumentLabel(targetDoc)} to Cloudinary and MongoDB...`,
+      `Publishing ${getSlotDisplayLabel(targetSlot)} to Cloudinary and MongoDB...`,
     );
     try {
-      await persistSingleDocument(targetDoc, controller.signal);
-      setStatusMessage(`${getDocumentLabel(targetDoc)} saved.`);
+      await persistSingleSlot(targetSlot, controller.signal, true);
+      setStatusMessage(`${getSlotDisplayLabel(targetSlot)} saved.`);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
@@ -701,15 +840,25 @@ export function App({ api = studioApi }: AppProps) {
     }
   };
 
-  const handleSaveBoth = async () => {
+  const handleSaveBatch = async (targetSlots: WorkspaceSlotKey[]) => {
+    const readySlots = targetSlots.filter(
+      (key) => docs[key].compileResult?.artifact_id && docs[key].latexCode.trim(),
+    );
+    if (readySlots.length === 0) {
+      return;
+    }
     const controller = startOperation();
     setStatusMessage(
-      'Publishing Resume and Cover Letter to Cloudinary and MongoDB...',
+      `Publishing ${readySlots.map(getSlotDisplayLabel).join(', ')} to Cloudinary and MongoDB...`,
     );
     try {
-      await persistSingleDocument('resume', controller.signal);
-      await persistSingleDocument('cover_letter', controller.signal);
-      setStatusMessage('Resume and Cover Letter saved.');
+      for (let idx = 0; idx < readySlots.length; idx += 1) {
+        const isLast = idx === readySlots.length - 1;
+        await persistSingleSlot(readySlots[idx], controller.signal, isLast);
+      }
+      setStatusMessage(
+        `Saved ${readySlots.map(getSlotDisplayLabel).join(', ')}.`,
+      );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
@@ -723,7 +872,7 @@ export function App({ api = studioApi }: AppProps) {
     ? api.getArtifactPdfUrl(currentDoc.compileResult.artifact_id)
     : null;
   const isSinglePageStrategy =
-    activeDocument === 'cover_letter' || effectiveStrategy !== 'master_cv';
+    activeDocType === 'cover_letter' || effectiveStrategy !== 'master_cv';
 
   const hasResumeContent = Boolean(
     docs.resume.blueprint || docs.resume.latexCode || docs.resume.compileResult,
@@ -733,15 +882,36 @@ export function App({ api = studioApi }: AppProps) {
       docs.cover_letter.latexCode ||
       docs.cover_letter.compileResult,
   );
-  const showDocumentSwitcher =
-    (form.workflowMode === 'application' &&
-      form.includeResume &&
-      form.includeCoverLetter) ||
-    (hasResumeContent && hasCoverLetterContent);
-  const canSaveBoth = Boolean(
-    docs.resume.compileResult?.artifact_id &&
-      docs.cover_letter.compileResult?.artifact_id,
-  );
+
+  const visibleBaselineSlots: WorkspaceSlotKey[] = ALL_BASELINE_LANGUAGES.filter(
+    (lang) => {
+      const slot = docs[baselineSlotKey(lang)];
+      return (
+        form.baselineLanguages.includes(lang) ||
+        Boolean(slot.blueprint || slot.latexCode || slot.compileResult)
+      );
+    },
+  ).map(baselineSlotKey);
+
+  const switcherSlots: WorkspaceSlotKey[] =
+    form.workflowMode === 'baseline'
+      ? visibleBaselineSlots.length > 1
+        ? visibleBaselineSlots
+        : []
+      : (form.includeResume && form.includeCoverLetter) ||
+          (hasResumeContent && hasCoverLetterContent)
+        ? ['resume', 'cover_letter']
+        : [];
+
+  const readyBatchSlots: WorkspaceSlotKey[] =
+    form.workflowMode === 'baseline'
+      ? visibleBaselineSlots.filter((key) =>
+          Boolean(docs[key].compileResult?.artifact_id),
+        )
+      : docs.resume.compileResult?.artifact_id &&
+          docs.cover_letter.compileResult?.artifact_id
+        ? ['resume', 'cover_letter']
+        : [];
 
   return (
     <div className="flex h-screen flex-col bg-surface-base text-text-primary">
@@ -759,7 +929,9 @@ export function App({ api = studioApi }: AppProps) {
           isImportingImages={isImportingImages}
           onChange={handleFormChange}
           onImportImages={(files) => void handleImportImages(files)}
-          onImportLocalImagePaths={(paths) => void handleImportLocalImagePaths(paths)}
+          onImportLocalImagePaths={(paths) =>
+            void handleImportLocalImagePaths(paths)
+          }
           onRunFullPipeline={() => void handleRunFullPipeline()}
           onDraftBlueprint={() => void handleDraftBlueprint()}
           onCancel={handleCancel}
@@ -768,14 +940,14 @@ export function App({ api = studioApi }: AppProps) {
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-4 py-2">
             <div className="flex flex-wrap items-center gap-2">
-              {showDocumentSwitcher && (
+              {switcherSlots.length > 1 && (
                 <div
                   role="tablist"
                   aria-label="Active document workspace"
                   className="flex items-center gap-1 rounded-lg bg-surface-elevated p-1"
                 >
-                  {(['resume', 'cover_letter'] as const).map((docType) => {
-                    const slot = docs[docType];
+                  {switcherSlots.map((slotKey) => {
+                    const slot = docs[slotKey];
                     const comp = slot.compileResult;
                     const badge = comp
                       ? comp.success
@@ -786,22 +958,22 @@ export function App({ api = studioApi }: AppProps) {
                       : null;
                     return (
                       <button
-                        key={docType}
+                        key={slotKey}
                         type="button"
                         role="tab"
-                        aria-selected={activeDocument === docType}
-                        onClick={() => setActiveDocument(docType)}
+                        aria-selected={activeSlot === slotKey}
+                        onClick={() => setActiveSlot(slotKey)}
                         className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
-                          activeDocument === docType
+                          activeSlot === slotKey
                             ? 'bg-accent text-white shadow-sm'
                             : 'text-text-secondary hover:text-text-primary'
                         }`}
                       >
-                        {getDocumentLabel(docType)}
+                        {getSlotDisplayLabel(slotKey)}
                         {badge && (
                           <span
                             className={`rounded px-1.5 py-0.2 text-[10px] font-bold ${
-                              activeDocument === docType
+                              activeSlot === slotKey
                                 ? 'bg-white/20 text-white'
                                 : comp?.success && !comp.page_overflow
                                   ? 'bg-emerald-500/15 text-emerald-500'
@@ -901,15 +1073,17 @@ export function App({ api = studioApi }: AppProps) {
                     Recompile
                   </button>
 
-                  {canSaveBoth && (
+                  {readyBatchSlots.length > 1 && (
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void handleSaveBoth()}
+                      onClick={() => void handleSaveBatch(readyBatchSlots)}
                       className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Save className="h-3.5 w-3.5" />
-                      Save Both
+                      {form.workflowMode === 'baseline'
+                        ? `Save All (${readyBatchSlots.length})`
+                        : 'Save Both'}
                     </button>
                   )}
 
@@ -948,7 +1122,7 @@ export function App({ api = studioApi }: AppProps) {
             >
               <CheckCircle2 className="h-4 w-4 shrink-0" />
               <span>
-                {getDocumentLabel(activeDocument)} saved to MongoDB (
+                {getSlotDisplayLabel(activeSlot)} saved to MongoDB (
                 {currentDoc.saveResult.record_id})
               </span>
               {currentDoc.saveResult.uploaded_to_cloudinary && (
@@ -974,7 +1148,7 @@ export function App({ api = studioApi }: AppProps) {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-text-primary">
-                    Stage 1 Tagged Blueprint ({getDocumentLabel(activeDocument)})
+                    Stage 1 Tagged Blueprint ({getSlotDisplayLabel(activeSlot)})
                   </h2>
                   <p className="text-xs text-text-muted">
                     Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]`
@@ -996,7 +1170,7 @@ export function App({ api = studioApi }: AppProps) {
                 aria-label="Reasoner blueprint editor"
                 value={currentDoc.blueprint}
                 onChange={(e) =>
-                  updateDoc(activeDocument, (prev) => ({
+                  updateDoc(activeSlot, (prev) => ({
                     ...prev,
                     blueprint: e.target.value,
                   }))
@@ -1018,8 +1192,8 @@ export function App({ api = studioApi }: AppProps) {
                   <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-panel">
                     <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
                       <span className="text-xs font-semibold text-text-primary">
-                        {getDocumentLabel(activeDocument)} LaTeX Source
-                        (CodeMirror 6)
+                        {getSlotDisplayLabel(activeSlot)} LaTeX Source (
+                        {activeSlotLanguage.toUpperCase()} • CodeMirror 6)
                       </span>
                       <span className="text-[11px] text-text-muted">
                         Ctrl+Enter to recompile
@@ -1029,7 +1203,7 @@ export function App({ api = studioApi }: AppProps) {
                       <LatexEditor
                         value={currentDoc.latexCode}
                         onChange={(value) =>
-                          updateDoc(activeDocument, (prev) => ({
+                          updateDoc(activeSlot, (prev) => ({
                             ...prev,
                             latexCode: value,
                           }))
@@ -1065,14 +1239,14 @@ export function App({ api = studioApi }: AppProps) {
                 compileResult={currentDoc.compileResult}
                 fixFeedback={currentDoc.fixFeedback}
                 onChangeFixFeedback={(value) =>
-                  updateDoc(activeDocument, (prev) => ({
+                  updateDoc(activeSlot, (prev) => ({
                     ...prev,
                     fixFeedback: value,
                   }))
                 }
                 onRunFix={() => void handleFixWithAi()}
                 onJumpToLine={(line) =>
-                  updateDoc(activeDocument, (prev) => ({
+                  updateDoc(activeSlot, (prev) => ({
                     ...prev,
                     focusRequest: {
                       line,

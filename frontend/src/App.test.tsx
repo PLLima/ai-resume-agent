@@ -360,9 +360,61 @@ describe('App Studio Workspace', () => {
     });
   });
 
-  it('enables Baseline CVs immediately with only Baseline Document and Target Language', async () => {
+  it('defaults Baseline CVs to all 3 languages (EN, FR, PT-BR), streams all 3 into tabs, and deploys once on Save All', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
+    stubPdfFetch();
+
+    const streamSpy = vi
+      .spyOn(api, 'streamPipeline')
+      .mockImplementation(async (_payload, onEvent) => {
+        const langs = ['en', 'fr', 'pt-br'] as const;
+        for (const lang of langs) {
+          onEvent({
+            event: 'blueprint',
+            data: {
+              professional_id: 'prof-1',
+              blueprint: `Blueprint ${lang}`,
+              resolved_role: 'generalist-software-engineer',
+              job_description_used: '',
+              language: lang,
+              strategy: 'generalist_online_resume',
+              document_type: 'resume',
+            },
+          });
+          onEvent({
+            event: 'compiled',
+            data: {
+              document_type: 'resume',
+              language: lang,
+              artifact_id: `art-${lang}`,
+              success: true,
+              pdf_path: `output/resumes/${lang}/gen.pdf`,
+              tex_path: `output/resumes/${lang}/gen.tex`,
+              sanitized_latex: `\\documentclass{article}\\begin{document}CV ${lang}\\end{document}`,
+              log_output: 'OK',
+              diagnostics: [],
+              page_count: 1,
+              page_overflow: false,
+            },
+          });
+        }
+        onEvent({
+          event: 'done',
+          data: {
+            success: true,
+            document_types: ['resume'],
+            languages: ['en', 'fr', 'pt-br'],
+          },
+        });
+      });
+
+    const saveSpy = vi.spyOn(api, 'saveDocument').mockResolvedValue({
+      record_id: 'gen-1',
+      pdf_url: 'https://res.cloudinary.com/xyq78jfk/raw/upload/gen.pdf',
+      uploaded_to_cloudinary: true,
+      portfolio_deploy_triggered: true,
+    });
 
     render(<App api={api} />);
 
@@ -372,10 +424,67 @@ describe('App Studio Workspace', () => {
       'generalist_online_resume',
       'master_cv',
     ]);
-    expect(
-      screen.getByRole('button', { name: /Generate Generalist Resume/i }),
-    ).toBeEnabled();
     expect(screen.queryByLabelText(/Job Title/i)).not.toBeInTheDocument();
+
+    const enBtn = screen.getByRole('button', { name: /^EN$/i });
+    const frBtn = screen.getByRole('button', { name: /^FR$/i });
+    const ptBtn = screen.getByRole('button', { name: /^PT-BR$/i });
+    expect(enBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(frBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(ptBtn).toHaveAttribute('aria-pressed', 'true');
+
+    const generateAllBtn = screen.getByRole('button', {
+      name: /Generate Generalist Resumes \(EN, FR, PT-BR\)/i,
+    });
+    expect(generateAllBtn).toBeEnabled();
+    await user.click(generateAllBtn);
+
+    expect(streamSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        strategy: 'generalist_online_resume',
+        languages: ['en', 'fr', 'pt-br'],
+      }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('tab', { name: /^EN/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^FR/i })).toBeInTheDocument();
+      expect(screen.getByRole('tab', { name: /^PT-BR/i })).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole('button', { name: /^Save All \(3\)$/i }));
+    await waitFor(() => {
+      expect(saveSpy).toHaveBeenCalledTimes(3);
+    });
+    expect(saveSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({
+        language: 'en',
+        artifact_id: 'art-en',
+        trigger_portfolio_deploy: false,
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(saveSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({
+        language: 'fr',
+        artifact_id: 'art-fr',
+        trigger_portfolio_deploy: false,
+      }),
+      expect.any(AbortSignal),
+    );
+    expect(saveSpy).toHaveBeenNthCalledWith(
+      3,
+      expect.objectContaining({
+        language: 'pt-br',
+        artifact_id: 'art-pt-br',
+        trigger_portfolio_deploy: true,
+      }),
+      expect.any(AbortSignal),
+    );
   });
 
   it('supports drag-and-drop image import and file-explorer Ctrl+V path paste for general context', async () => {

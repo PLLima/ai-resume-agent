@@ -3,13 +3,19 @@ import type { LanguageCode } from '../api/types';
 export type WorkflowMode = 'application' | 'baseline';
 export type BaselineStrategyType = 'generalist_online_resume' | 'master_cv';
 
+export const ALL_BASELINE_LANGUAGES: readonly LanguageCode[] = [
+  'en',
+  'fr',
+  'pt-br',
+];
+
 export interface StudioFormState {
   workflowMode: WorkflowMode;
   includeResume: boolean;
   includeCoverLetter: boolean;
   networkingHandout: boolean;
   baselineStrategy: BaselineStrategyType;
-  baselineLanguage: LanguageCode;
+  baselineLanguages: LanguageCode[];
   role: string;
   company: string;
   country: string;
@@ -27,12 +33,12 @@ export function isContextOptional(form: StudioFormState): boolean {
 
 /**
  * Return the list of required fields missing before generation or Stage 1
- * blueprint drafting can start. Baseline CVs require no manual text fields;
+ * blueprint drafting can start. Baseline CVs require at least one language;
  * Networking-only handouts treat Event/Focus Notes as optional.
  */
 export function getMissingRequiredFields(form: StudioFormState): string[] {
   if (form.workflowMode === 'baseline') {
-    return [];
+    return form.baselineLanguages.length === 0 ? ['Target Languages'] : [];
   }
 
   const missing: string[] = [];

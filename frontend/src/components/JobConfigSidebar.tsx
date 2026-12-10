@@ -18,6 +18,7 @@ import {
   isImageFile,
 } from '../utils/fileEncoding';
 import {
+  ALL_BASELINE_LANGUAGES,
   type BaselineStrategyType,
   type StudioFormState,
   getMissingRequiredFields,
@@ -61,9 +62,17 @@ const LANGUAGES: { value: LanguageCode; label: string }[] = [
 
 function getGenerateButtonLabel(form: StudioFormState): string {
   if (form.workflowMode === 'baseline') {
-    return form.baselineStrategy === 'master_cv'
-      ? 'Generate Master CV'
-      : 'Generate Generalist Resume';
+    const langs = form.baselineLanguages.map((l) => l.toUpperCase()).join(', ');
+    const isMulti = form.baselineLanguages.length > 1;
+    const base =
+      form.baselineStrategy === 'master_cv'
+        ? isMulti
+          ? 'Master CVs'
+          : 'Master CV'
+        : isMulti
+          ? 'Generalist Resumes'
+          : 'Generalist Resume';
+    return langs ? `Generate ${base} (${langs})` : `Generate ${base}`;
   }
   const resumeLabel = form.networkingHandout ? 'Networking Handout' : 'Resume';
   if (form.includeResume && form.includeCoverLetter) {
@@ -98,6 +107,19 @@ export function JobConfigSidebar({
   const canGenerate = missingFields.length === 0 && !isImportingImages;
   const resumeLocked = form.includeResume && !form.includeCoverLetter;
   const coverLetterLocked = form.includeCoverLetter && !form.includeResume;
+
+  const handleToggleBaselineLanguage = (lang: LanguageCode) => {
+    const isSelected = form.baselineLanguages.includes(lang);
+    if (isSelected && form.baselineLanguages.length <= 1) {
+      return;
+    }
+    const next = isSelected
+      ? form.baselineLanguages.filter((item) => item !== lang)
+      : ALL_BASELINE_LANGUAGES.filter(
+          (item) => item === lang || form.baselineLanguages.includes(item),
+        );
+    onChange({ baselineLanguages: next });
+  };
 
   const handleToggleOutput = (target: 'resume' | 'cover_letter') => {
     if (target === 'resume') {
@@ -319,24 +341,41 @@ export function JobConfigSidebar({
 
             <div className="space-y-1.5">
               <span className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted">
-                Target Language
+                Target Languages
               </span>
-              <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-surface-elevated p-1">
-                {LANGUAGES.map((lang) => (
-                  <button
-                    key={lang.value}
-                    type="button"
-                    disabled={isBusy}
-                    onClick={() => onChange({ baselineLanguage: lang.value })}
-                    className={`cursor-pointer select-none rounded-md px-2 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed ${
-                      form.baselineLanguage === lang.value
-                        ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
-                        : 'text-text-muted hover:text-text-primary'
-                    }`}
-                  >
-                    {lang.label}
-                  </button>
-                ))}
+              <div
+                role="group"
+                aria-label="Target languages"
+                className="grid grid-cols-3 gap-2"
+              >
+                {LANGUAGES.map((lang) => {
+                  const selected = form.baselineLanguages.includes(lang.value);
+                  const locked = selected && form.baselineLanguages.length <= 1;
+                  return (
+                    <button
+                      key={lang.value}
+                      type="button"
+                      disabled={isBusy}
+                      aria-pressed={selected}
+                      title={
+                        locked
+                          ? 'At least one target language must remain selected'
+                          : undefined
+                      }
+                      onClick={() => handleToggleBaselineLanguage(lang.value)}
+                      className={`inline-flex select-none items-center justify-center gap-1 rounded-lg border px-2 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed ${
+                        locked ? 'cursor-default' : 'cursor-pointer'
+                      } ${
+                        selected
+                          ? 'border-accent bg-accent text-white shadow-sm'
+                          : 'border-border-subtle bg-surface-elevated text-text-secondary hover:border-accent/50 hover:text-text-primary'
+                      }`}
+                    >
+                      {selected && <Check className="h-3 w-3" />}
+                      {lang.label}
+                    </button>
+                  );
+                })}
               </div>
             </div>
           </>
@@ -598,7 +637,9 @@ export function JobConfigSidebar({
               className="flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Layers className="h-3.5 w-3.5 text-text-secondary" />
-              {!isBaseline && form.includeResume && form.includeCoverLetter
+              {(isBaseline
+                ? form.baselineLanguages.length > 1
+                : form.includeResume && form.includeCoverLetter)
                 ? 'Stage 1 Only: Draft Blueprints'
                 : 'Stage 1 Only: Draft Blueprint'}
               <Play className="ml-auto h-3 w-3 text-text-muted" />

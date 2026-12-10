@@ -68,6 +68,7 @@ export interface GenerateRequest {
   document_type?: DocumentType;
   document_mode?: DocumentMode;
   language: RequestedLanguageCode;
+  languages?: LanguageCode[];
   strategy: RequestedStrategyType;
   role?: string | null;
   company: string;
@@ -180,17 +181,33 @@ export interface PipelineStatusEvent {
   stage: 'strategy' | 'reasoner' | 'coder' | 'compiler' | string;
   message: string;
   document_type?: DocumentType;
+  language?: LanguageCode;
 }
 
 export interface StreamCompiledPayload extends CompileResponse {
   document_type?: DocumentType;
+  language?: LanguageCode;
 }
 
 export type StreamEvent =
   | { event: 'status'; data: PipelineStatusEvent }
   | { event: 'strategy'; data: StrategyResolution }
   | { event: 'blueprint'; data: BlueprintResponse }
-  | { event: 'latex'; data: { document_type?: DocumentType; latex_code: string } }
+  | {
+      event: 'latex';
+      data: {
+        document_type?: DocumentType;
+        language?: LanguageCode;
+        latex_code: string;
+      };
+    }
   | { event: 'compiled'; data: StreamCompiledPayload }
-  | { event: 'done'; data: { success: boolean; document_types?: DocumentType[] } }
+  | {
+      event: 'done';
+      data: {
+        success: boolean;
+        document_types?: DocumentType[];
+        languages?: LanguageCode[];
+      };
+    }
   | { event: 'error'; data: { message: string } };
