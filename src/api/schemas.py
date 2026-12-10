@@ -204,15 +204,17 @@ class SaveDocumentResponse(BaseModel):
 
 
 class ExtractJdImageRequest(BaseModel):
-    """Base64-encoded PNG/JPEG/WebP job posting screenshots for local vision OCR."""
+    """Base64 screenshots and/or validated local image paths for local vision extraction."""
 
-    images: list[str] = Field(..., min_length=1, max_length=5)
+    images: list[str] = Field(default_factory=list, max_length=5)
+    local_paths: list[str] = Field(default_factory=list, max_length=5)
 
 
 class ExtractJdImageResponse(BaseModel):
-    """Transcribed job description and optional detected posting fields."""
+    """Transcribed application context and optional detected posting fields."""
 
     job_description: str
     role: str = ""
     company: str = ""
     country: str = ""
+    content_type: str = "job_posting"

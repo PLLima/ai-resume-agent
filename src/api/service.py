@@ -307,15 +307,17 @@ class DocumentStudioService:
     def extract_jd_from_images(
         self, req: ExtractJdImageRequest
     ) -> ExtractJdImageResponse:
-        """Extract job posting text and metadata from screenshots via local vision model."""
-        extracted = self._integrations.jd_image_extractor.extract_from_base64_images(
-            req.images
+        """Extract application context and metadata from images via local vision model."""
+        extracted = self._integrations.jd_image_extractor.extract_from_inputs(
+            encoded_images=req.images,
+            local_paths=req.local_paths,
         )
         return ExtractJdImageResponse(
             job_description=extracted.job_description,
             role=extracted.role,
             company=extracted.company,
             country=extracted.country,
+            content_type=extracted.content_type,
         )
 
     def resolve_strategy(

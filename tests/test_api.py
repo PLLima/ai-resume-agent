@@ -159,15 +159,18 @@ class TestDocumentStudioAPI(unittest.TestCase):
         mock_research.resolve_strategy.side_effect = _resolve_mock
 
         mock_extractor = MagicMock(spec=JobDescriptionImageExtractor)
-        mock_extractor.extract_from_base64_images.side_effect = (
-            lambda imgs: (
+        mock_extractor.extract_from_inputs.side_effect = (
+            lambda *, encoded_images=(), local_paths=(): (
                 (_ for _ in ()).throw(ValueError("Unsupported image format"))
-                if imgs == ["bad"]
+                if list(encoded_images) == ["bad"]
                 else ExtractedJobPosting(
                     job_description="Transcribed posting from screenshot.",
                     role="Systems Engineer",
                     company="Mistral AI",
                     country="France",
+                    content_type=(
+                        "company_info" if local_paths else "job_posting"
+                    ),
                 )
             )
         )
@@ -475,7 +478,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
         )
 
     def test_extract_jd_image_endpoint_transcribes_and_validates(self) -> None:
-        """Verify POST /api/jd/extract-image returns parsed fields and 400 on invalid input."""
+        """Verify POST /api/jd/extract-image supports base64, local_paths, and 400 validation."""
         png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n1234").decode("ascii")
         ok_resp = self.client.post(
             "/api/jd/extract-image",
@@ -489,8 +492,16 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 "role": "Systems Engineer",
                 "company": "Mistral AI",
                 "country": "France",
+                "content_type": "job_posting",
             },
         )
+
+        local_resp = self.client.post(
+            "/api/jd/extract-image",
+            json={"local_paths": ["file:///tmp/company_info.png"]},
+        )
+        self.assertEqual(local_resp.status_code, 200)
+        self.assertEqual(local_resp.json()["content_type"], "company_info")
 
         bad_resp = self.client.post("/api/jd/extract-image", json={"images": ["bad"]})
         self.assertEqual(bad_resp.status_code, 400)
