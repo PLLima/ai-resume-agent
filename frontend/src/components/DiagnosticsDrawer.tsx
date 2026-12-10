@@ -34,9 +34,9 @@ export function DiagnosticsDrawer({
   const hasOverflow = Boolean(compileResult?.page_overflow);
 
   return (
-    <section className="shrink-0 border-t border-border-subtle bg-surface-panel">
-      <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2">
-        <div className="flex items-center gap-2">
+    <section className="min-w-0 shrink-0 border-t border-border-subtle bg-surface-panel">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 sm:px-4">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}

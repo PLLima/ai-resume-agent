@@ -132,7 +132,7 @@ export function PdfPreview({
   const effectivePages = pageCount ?? (renderedPages > 0 ? renderedPages : null);
 
   return (
-    <div className="flex h-full flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-panel">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-panel">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle px-3 py-2">
         <div className="flex items-center gap-2">
           <span className="text-xs font-semibold text-text-primary">PDF Preview</span>

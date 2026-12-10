@@ -29,6 +29,7 @@ interface JobConfigSidebarProps {
   form: StudioFormState;
   isBusy: boolean;
   isImportingImages: boolean;
+  className?: string;
   onChange: (patch: Partial<StudioFormState>) => void;
   onImportImages: (files: File[]) => void;
   onImportLocalImagePaths: (paths: string[]) => void;
@@ -88,6 +89,7 @@ export function JobConfigSidebar({
   form,
   isBusy,
   isImportingImages,
+  className = '',
   onChange,
   onImportImages,
   onImportLocalImagePaths,
@@ -251,9 +253,9 @@ export function JobConfigSidebar({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={(e) => void handleDrop(e)}
-      className={`relative flex w-full shrink-0 flex-col border-b border-border-subtle bg-surface-panel lg:w-[370px] lg:border-r lg:border-b-0 ${
+      className={`relative min-h-0 w-full shrink-0 flex-col bg-surface-panel lg:w-[340px] lg:border-r lg:border-border-subtle xl:w-[370px] ${
         isDraggingFiles ? 'cursor-copy' : 'cursor-default'
-      }`}
+      } ${className}`}
     >
       {isDraggingFiles && !isBaseline && (
         <div
@@ -465,8 +467,8 @@ export function JobConfigSidebar({
               )}
             </div>
 
-            <div className="grid grid-cols-2 gap-2.5">
-              <div className="col-span-2 space-y-1">
+            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+              <div className="space-y-1 sm:col-span-2">
                 <span
                   id="role-input-label"
                   className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
@@ -528,7 +530,7 @@ export function JobConfigSidebar({
             </div>
 
             <div className="space-y-1.5">
-              <div className="flex items-center justify-between">
+              <div className="flex flex-wrap items-center justify-between gap-1">
                 <span
                   id="jd-textarea-label"
                   className="cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
@@ -572,13 +574,13 @@ export function JobConfigSidebar({
               <textarea
                 id="jd-textarea"
                 aria-labelledby="jd-textarea-label"
-                rows={11}
+                rows={8}
                 disabled={isBusy || isImportingImages}
                 value={form.jobDescription}
                 onChange={(e) => onChange({ jobDescription: e.target.value })}
                 onPaste={handleJdPaste}
                 placeholder="Paste text, Ctrl+V a screenshot or image file, drag & drop files here, or use Import..."
-                className={`w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none ${
+                className={`min-h-[140px] w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none ${
                   isImportingImages
                     ? 'cursor-progress'
                     : 'cursor-text disabled:cursor-not-allowed'

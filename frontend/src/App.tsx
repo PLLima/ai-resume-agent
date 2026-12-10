@@ -9,6 +9,7 @@ import {
   Hammer,
   Loader2,
   Save,
+  SlidersHorizontal,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioApiClient, studioApi } from './api/client';
@@ -45,6 +46,7 @@ import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
 type SplitMode = 'split' | 'editor' | 'preview';
+type CompactPane = 'config' | 'workspace';
 type WorkspaceSlotKey =
   | 'resume'
   | 'cover_letter'
@@ -147,6 +149,7 @@ export function App({ api = studioApi }: AppProps) {
   const [activeSlot, setActiveSlot] = useState<WorkspaceSlotKey>('resume');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('blueprint');
   const [splitMode, setSplitMode] = useState<SplitMode>('split');
+  const [compactPane, setCompactPane] = useState<CompactPane>('config');
   const [isBusy, setIsBusy] = useState(false);
   const [isImportingImages, setIsImportingImages] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
@@ -525,6 +528,7 @@ export function App({ api = studioApi }: AppProps) {
           : [request.document_type ?? 'resume'];
 
     setActiveSlot(targetSlots[0]);
+    setCompactPane('workspace');
     setStrategyResolution(null);
     for (const slot of targetSlots) {
       updateDoc(slot, (prev) => ({ ...prev, saveResult: null }));
@@ -552,6 +556,7 @@ export function App({ api = studioApi }: AppProps) {
     }
     const controller = startOperation();
     setActiveTab('blueprint');
+    setCompactPane('workspace');
 
     try {
       if (form.workflowMode === 'baseline') {
@@ -914,7 +919,7 @@ export function App({ api = studioApi }: AppProps) {
         : [];
 
   return (
-    <div className="flex h-screen flex-col bg-surface-base text-text-primary">
+    <div className="flex h-screen min-w-0 flex-col overflow-hidden bg-surface-base text-text-primary">
       <StudioHeader
         health={health}
         healthError={healthError}
@@ -922,11 +927,58 @@ export function App({ api = studioApi }: AppProps) {
         onRefreshHealth={() => void loadHealth()}
       />
 
-      <div className="flex min-h-0 flex-1 flex-col lg:flex-row">
+      <div
+        role="tablist"
+        aria-label="Compact window pane switcher"
+        className="grid shrink-0 grid-cols-2 gap-1.5 border-b border-border-subtle bg-surface-panel p-2 lg:hidden"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={compactPane === 'config'}
+          onClick={() => setCompactPane('config')}
+          className={`inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            compactPane === 'config'
+              ? 'bg-accent text-white shadow-sm'
+              : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          <SlidersHorizontal className="h-3.5 w-3.5" />
+          Configure
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={compactPane === 'workspace'}
+          onClick={() => setCompactPane('workspace')}
+          className={`inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
+            compactPane === 'workspace'
+              ? 'bg-accent text-white shadow-sm'
+              : 'bg-surface-elevated text-text-secondary hover:text-text-primary'
+          }`}
+        >
+          {isBusy ? (
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+          ) : (
+            <FileText className="h-3.5 w-3.5" />
+          )}
+          Workspace
+          {currentDoc.compileResult?.artifact_id && !isBusy && (
+            <span
+              className={`h-1.5 w-1.5 rounded-full ${
+                compactPane === 'workspace' ? 'bg-white' : 'bg-emerald-500'
+              }`}
+            />
+          )}
+        </button>
+      </div>
+
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col lg:flex-row">
         <JobConfigSidebar
           form={form}
           isBusy={isBusy}
           isImportingImages={isImportingImages}
+          className={compactPane === 'config' ? 'flex flex-1 lg:flex-none' : 'hidden lg:flex'}
           onChange={handleFormChange}
           onImportImages={(files) => void handleImportImages(files)}
           onImportLocalImagePaths={(paths) =>
@@ -937,8 +989,12 @@ export function App({ api = studioApi }: AppProps) {
           onCancel={handleCancel}
         />
 
-        <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-4 py-2">
+        <main
+          className={`min-h-0 min-w-0 flex-1 flex-col overflow-hidden ${
+            compactPane === 'workspace' ? 'flex' : 'hidden lg:flex'
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-3 py-2 sm:px-4">
             <div className="flex flex-wrap items-center gap-2">
               {switcherSlots.length > 1 && (
                 <div
@@ -1037,7 +1093,7 @@ export function App({ api = studioApi }: AppProps) {
                   <div
                     role="group"
                     aria-label="Workspace layout mode"
-                    className="hidden items-center gap-0.5 rounded-lg bg-surface-elevated p-0.5 sm:flex"
+                    className="flex items-center gap-0.5 rounded-lg bg-surface-elevated p-0.5"
                   >
                     {(
                       [
@@ -1144,9 +1200,9 @@ export function App({ api = studioApi }: AppProps) {
           )}
 
           {activeTab === 'blueprint' ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
-              <div className="flex items-center justify-between">
-                <div>
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="min-w-0">
                   <h2 className="text-sm font-semibold text-text-primary">
                     Stage 1 Tagged Blueprint ({getSlotDisplayLabel(activeSlot)})
                   </h2>
@@ -1159,7 +1215,7 @@ export function App({ api = studioApi }: AppProps) {
                   type="button"
                   disabled={isBusy || !currentDoc.blueprint.trim()}
                   onClick={() => void handleGenerateLatexFromBlueprint()}
-                  className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+                  className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Generate LaTeX from Blueprint
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -1176,7 +1232,7 @@ export function App({ api = studioApi }: AppProps) {
                   }))
                 }
                 placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
-                className="min-h-[360px] flex-1 cursor-text resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                className="min-h-[200px] flex-1 cursor-text resize-none rounded-xl border border-border-subtle bg-surface-panel p-3 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none sm:p-4"
               />
             </div>
           ) : (

@@ -586,5 +586,13 @@ describe('App Studio Workspace', () => {
     expect(countryTitle).toHaveClass('cursor-text', 'select-text');
     await user.click(countryTitle);
     expect(countryInput).not.toHaveFocus();
+
+    // Compact tiled-window pane switcher toggles cleanly between Configure and Workspace
+    const configPaneTab = screen.getByRole('tab', { name: /^Configure$/i });
+    const workspacePaneTab = screen.getByRole('tab', { name: /^Workspace$/i });
+    expect(configPaneTab).toHaveAttribute('aria-selected', 'true');
+    expect(workspacePaneTab).toHaveAttribute('aria-selected', 'false');
+    await user.click(workspacePaneTab);
+    expect(workspacePaneTab).toHaveAttribute('aria-selected', 'true');
   });
 });
