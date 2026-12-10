@@ -78,6 +78,32 @@ class TestDocumentStudioAPI(unittest.TestCase):
         }
         self.mock_db.save_resume.return_value = "resume-id-1"
         self.mock_db.save_cover_letter.return_value = "cover-id-1"
+        self.mock_db.get_historical_documents.side_effect = (
+            lambda collection_name, **_kw: (
+                [
+                    {
+                        "metadata": {
+                            "generatedAt": "2026-10-01T10:00:00Z",
+                            "targetLanguage": "en",
+                            "targetCompany": "Stripe",
+                            "targetCountry": "Ireland",
+                            "targetRole": "Backend Engineer",
+                            "templateUsed": "cover_letter",
+                        },
+                        "finalOutput": {
+                            "rawLatexCode": (
+                                "\\documentclass{article}\\begin{document}"
+                                "Dear Stripe Engineering Team, I am eager to contribute "
+                                "distributed systems and C++ expertise to your core APIs."
+                                "\\end{document}"
+                            )
+                        },
+                    }
+                ]
+                if collection_name == "coverLetters"
+                else []
+            )
+        )
 
         self.mock_reasoner = MagicMock()
         self.mock_reasoner.model_name = "qwen3.5:9b"
@@ -390,6 +416,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.assertEqual(resolve_body["resolved_language"], "en")
         self.assertEqual(resolve_body["company_type"], "multinational")
         self.assertEqual(resolve_body["company_summary"], "Test company web brief.")
+        self.assertIn("Stripe", resolve_body["corpus_precedent"])
 
         stream_resp = self.client.post(
             "/api/pipeline/stream",
@@ -420,8 +447,12 @@ class TestDocumentStudioAPI(unittest.TestCase):
         # Anglo-Saxon resume automatically excludes profile photo and passes standard context
         self.assertIn("NONE", coder_calls[0].kwargs["profile_photo_filename"])
         self.assertIn("ANGLO-SAXON STANDARD", coder_calls[0].kwargs["filtered_content"])
-        # Cover letter must NEVER receive a profile photo filename
+        # Cover letter must NEVER receive a profile photo filename and receives historical exemplar
         self.assertIsNone(coder_calls[1].kwargs["profile_photo_filename"])
+        self.assertIn(
+            "Historical Approved Cover Letter Exemplar",
+            coder_calls[1].kwargs["filtered_content"],
+        )
 
 
 if __name__ == "__main__":

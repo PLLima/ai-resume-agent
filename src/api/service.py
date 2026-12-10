@@ -9,7 +9,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from src.agents.coder import CoderAgent
@@ -39,6 +39,12 @@ from src.utils.company_research import (
     format_strategy_context_block,
 )
 from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.document_corpus import (
+    CorpusQuery,
+    HistoricalCorpus,
+    build_exemplar_block,
+    calibrate_resolution_with_corpus,
+)
 from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import CompileResult, PDFCompiler
 
@@ -144,6 +150,29 @@ class _StreamContext:
     base_job_description: str
     sanitized: dict[str, Any]
     prof_id: str | None
+    corpus: HistoricalCorpus = field(default_factory=HistoricalCorpus)
+
+
+def _load_historical_corpus(
+    db_client: DatabaseClient, professional_id: Any | None = None
+) -> HistoricalCorpus:
+    """Safely fetch historical resumes and cover letters without failing on empty DB."""
+    try:
+        resumes = db_client.get_historical_documents(
+            "resumes", professional_id=professional_id
+        )
+        cover_letters = db_client.get_historical_documents(
+            "coverLetters", professional_id=professional_id
+        )
+        return HistoricalCorpus(
+            resumes=tuple(resumes) if isinstance(resumes, list) else (),
+            cover_letters=(
+                tuple(cover_letters) if isinstance(cover_letters, list) else ()
+            ),
+        )
+    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+        logger.debug("Skipping historical corpus calibration: %s", exc)
+        return HistoricalCorpus()
 
 
 @dataclass(frozen=True)
@@ -267,7 +296,7 @@ class DocumentStudioService:
     def resolve_strategy(
         self, req: ResolveStrategyRequest
     ) -> StrategyResolutionSchema:
-        """Resolve strategy tier, cultural standard, and company brief via web research."""
+        """Resolve strategy tier, language, and standard via web research + corpus calibration."""
         resolution = self._integrations.company_research.resolve_strategy(
             company=req.company,
             role=req.role,
@@ -276,7 +305,19 @@ class DocumentStudioService:
             requested_strategy=req.strategy,
             language=req.language,
         )
-        return _to_strategy_schema(resolution)
+        corpus = _load_historical_corpus(self._db_factory())
+        calibrated = calibrate_resolution_with_corpus(
+            resolution,
+            CorpusQuery(
+                company=req.company,
+                role=req.role,
+                country=req.country,
+                job_description=req.job_description,
+                requested_language=req.language,
+            ),
+            corpus,
+        )
+        return _to_strategy_schema(calibrated)
 
     def run_stage1_blueprint(
         self,
@@ -284,7 +325,7 @@ class DocumentStudioService:
         *,
         keep_alive: float | str | None = 0,
     ) -> BlueprintResponse:
-        """Fetch and sanitize MongoDB data, resolve strategy, and run Stage 1 (Reasoner)."""
+        """Fetch MongoDB data, run web research + corpus calibration, and run Stage 1."""
         db_client = self._db_factory()
         professional_data = db_client.get_professional_data(req.professional_id)
         if not professional_data:
@@ -292,7 +333,7 @@ class DocumentStudioService:
                 "No professional data found in MongoDB."
             )
 
-        resolution = self._integrations.company_research.resolve_strategy(
+        raw_resolution = self._integrations.company_research.resolve_strategy(
             company=req.company,
             role=req.role or "",
             country=req.country,
@@ -300,24 +341,41 @@ class DocumentStudioService:
             requested_strategy=req.strategy,
             language=req.language,
         )
+        raw_prof_id = professional_data.get("_id")
+        corpus = _load_historical_corpus(db_client, raw_prof_id)
+        query = CorpusQuery(
+            company=req.company,
+            role=req.role or "",
+            country=req.country,
+            job_description=req.job_description,
+            requested_language=req.language,
+        )
+        resolution = calibrate_resolution_with_corpus(raw_resolution, query, corpus)
         active_strategy = resolution.strategy
         active_language = resolution.resolved_language
         resolved_role = _resolve_role(req.role, active_strategy)
         strategy_context = format_strategy_context_block(resolution)
+        target_doc: DocumentType = (
+            "cover_letter" if req.document_mode == "cover_letter" else req.document_type
+        )
+        exemplar_block = build_exemplar_block(
+            target_doc, active_language, query, corpus
+        )
         job_description = _build_job_description(
             resolved_role,
             req.company,
             req.country,
             req.job_description,
-            strategy_context=strategy_context,
+            strategy_context=(
+                f"{strategy_context}\n\n{exemplar_block}"
+                if exemplar_block
+                else strategy_context
+            ),
         )
         sanitized = sanitize_professional_data(
             professional_data, active_strategy, target_language=active_language
         )
 
-        target_doc: DocumentType = (
-            "cover_letter" if req.document_mode == "cover_letter" else req.document_type
-        )
         reasoner = self._reasoner_factory()
         blueprint = reasoner.analyze_and_filter(
             job_description=job_description,
@@ -328,7 +386,6 @@ class DocumentStudioService:
             keep_alive=keep_alive,
         )
 
-        raw_prof_id = professional_data.get("_id")
         return BlueprintResponse(
             professional_id=str(raw_prof_id) if raw_prof_id is not None else None,
             blueprint=blueprint,
@@ -451,9 +508,23 @@ class DocumentStudioService:
             },
         )
         doc_jd = ctx.base_job_description
+        exemplar_block = build_exemplar_block(
+            doc_type,
+            active_language,
+            CorpusQuery(
+                company=ctx.req.company,
+                role=ctx.resolved_role,
+                country=ctx.req.country,
+                job_description=ctx.req.job_description,
+                requested_language=ctx.req.language,
+            ),
+            ctx.corpus,
+        )
+        if exemplar_block:
+            doc_jd = f"{doc_jd}\n\n{exemplar_block}"
         if doc_type == "cover_letter" and progress.resume_blueprint:
             doc_jd = (
-                f"{ctx.base_job_description}\n\n"
+                f"{doc_jd}\n\n"
                 "Aligned Resume Blueprint (keep highlights consistent):\n"
                 f"{progress.resume_blueprint}"
             )
@@ -493,8 +564,12 @@ class DocumentStudioService:
         photo_for_doc = _resolve_photo_for_document(
             doc_type, ctx.resolution, ctx.req.profile_photo
         )
+        coder_sections = [strategy_context]
+        if doc_type == "cover_letter" and exemplar_block:
+            coder_sections.append(exemplar_block)
+        coder_sections.append(blueprint)
         raw_latex = models.coder.generate_latex(
-            filtered_content=f"{strategy_context}\n\n{blueprint}",
+            filtered_content="\n\n".join(coder_sections),
             document_type=doc_type,
             strategy=active_strategy,
             profile_photo_filename=photo_for_doc,
@@ -546,7 +621,7 @@ class DocumentStudioService:
                     "message": "Researching company profile and determining strategy...",
                 },
             )
-            resolution = self._integrations.company_research.resolve_strategy(
+            raw_resolution = self._integrations.company_research.resolve_strategy(
                 company=req.company,
                 role=req.role or "",
                 country=req.country,
@@ -554,13 +629,9 @@ class DocumentStudioService:
                 requested_strategy=req.strategy,
                 language=req.language,
             )
-            yield format_sse_event(
-                "strategy", _to_strategy_schema(resolution).model_dump()
-            )
 
-            professional_data = self._db_factory().get_professional_data(
-                req.professional_id
-            )
+            db_client = self._db_factory()
+            professional_data = db_client.get_professional_data(req.professional_id)
             if not professional_data:
                 yield format_sse_event(
                     "error",
@@ -568,8 +639,24 @@ class DocumentStudioService:
                 )
                 return
 
-            resolved_role = _resolve_role(req.role, resolution.strategy)
             raw_prof_id = professional_data.get("_id")
+            corpus = _load_historical_corpus(db_client, raw_prof_id)
+            resolution = calibrate_resolution_with_corpus(
+                raw_resolution,
+                CorpusQuery(
+                    company=req.company,
+                    role=req.role or "",
+                    country=req.country,
+                    job_description=req.job_description,
+                    requested_language=req.language,
+                ),
+                corpus,
+            )
+            yield format_sse_event(
+                "strategy", _to_strategy_schema(resolution).model_dump()
+            )
+
+            resolved_role = _resolve_role(req.role, resolution.strategy)
             ctx = _StreamContext(
                 req=req,
                 resolution=resolution,
@@ -587,6 +674,7 @@ class DocumentStudioService:
                     target_language=resolution.resolved_language,
                 ),
                 prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
+                corpus=corpus,
             )
 
             reasoner = self._reasoner_factory()

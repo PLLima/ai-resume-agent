@@ -4,7 +4,7 @@ MongoDB Database Client Module
 
 import logging
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from bson.objectid import ObjectId
 from pymongo import MongoClient
@@ -167,3 +167,39 @@ class DatabaseClient:
         """
         result = self.db.coverLetters.insert_one(cover_letter_data)
         return str(result.inserted_id)
+
+    def get_historical_documents(
+        self,
+        collection_name: Literal["resumes", "coverLetters"],
+        *,
+        professional_id: Any | None = None,
+        limit: int = 120,
+    ) -> list[dict[str, Any]]:
+        """
+        Fetch projected historical resumes or cover letters ordered newest-first
+        for post-web strategy calibration and style-exemplar retrieval.
+        """
+        collection = (
+            self.db.resumes if collection_name == "resumes" else self.db.coverLetters
+        )
+        query: dict[str, Any] = {}
+        if professional_id is not None:
+            prof_str = str(professional_id)
+            branches: list[dict[str, Any]] = [{"professionalId": prof_str}]
+            if ObjectId.is_valid(prof_str):
+                branches.append({"professionalId": ObjectId(prof_str)})
+            query = {"$or": branches}
+
+        projection = {
+            "metadata": 1,
+            "finalOutput.rawLatexCode": 1,
+            "finalOutput.latexPromptContext": 1,
+        }
+        docs = list(collection.find(query, projection))
+        docs.sort(
+            key=lambda doc: str(
+                (doc.get("metadata") or {}).get("generatedAt") or ""
+            ),
+            reverse=True,
+        )
+        return docs[:limit]

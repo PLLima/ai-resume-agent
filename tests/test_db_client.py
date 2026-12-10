@@ -60,10 +60,11 @@ class _InMemoryCollection:
             for field, include in projection.items():
                 if not include:
                     continue
-                if field == "finalOutput.pdfUrl":
-                    pdf_url = _get_dotted_value(doc, field)
-                    if pdf_url is not None:
-                        item["finalOutput"] = {"pdfUrl": pdf_url}
+                if "." in field:
+                    top_key, sub_key = field.split(".", 1)
+                    nested_val = _get_dotted_value(doc, field)
+                    if nested_val is not None:
+                        item.setdefault(top_key, {})[sub_key] = nested_val
                 elif field in doc:
                     item[field] = doc[field]
             projected.append(item)
@@ -467,6 +468,40 @@ class TestBaselineSingletonRetention(unittest.TestCase):
             self.fake_db.resumes.docs[0]["finalOutput"]["pdfUrl"],
             "https://cdn.example/master-v3.pdf",
         )
+
+    def test_get_historical_documents_returns_newest_first_projected_records(
+        self,
+    ) -> None:
+        """Verify historical corpus query projects LaTeX + metadata newest-first."""
+        self.db_client.save_cover_letter(
+            {
+                "professionalId": "prof-1",
+                "metadata": {
+                    "generatedAt": "2026-01-10T10:00:00Z",
+                    "targetLanguage": "fr",
+                    "targetCompany": "OlderCorp",
+                },
+                "finalOutput": {"rawLatexCode": "\\documentclass{article}old"},
+            }
+        )
+        self.db_client.save_cover_letter(
+            {
+                "professionalId": "prof-1",
+                "metadata": {
+                    "generatedAt": "2026-06-15T10:00:00Z",
+                    "targetLanguage": "fr",
+                    "targetCompany": "NewerCorp",
+                },
+                "finalOutput": {"rawLatexCode": "\\documentclass{article}new"},
+            }
+        )
+
+        docs = self.db_client.get_historical_documents(
+            "coverLetters", professional_id="prof-1"
+        )
+        self.assertEqual(len(docs), 2)
+        self.assertEqual(docs[0]["metadata"]["targetCompany"], "NewerCorp")
+        self.assertIn("rawLatexCode", docs[0]["finalOutput"])
 
 
 if __name__ == "__main__":
