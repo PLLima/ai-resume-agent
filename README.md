@@ -143,7 +143,7 @@ cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 
 ## 🗺️ Roadmap
 
-See [ROADMAP.md](ROADMAP.md) for the 4-phase product vision and desktop platform architecture (Phase 1 Document Studio, Phase 2 Career CMS & Multimodal Intake, Phase 3 Job Discovery / Assisted Applications / Multi-Machine Sync, and Phase 4 Multi-User Platform Support).
+See [ROADMAP.md](ROADMAP.md) for the 4-phase product vision and desktop platform architecture (Phase 1 Document Studio, Phase 2 Career CMS & Multimodal Intake, Phase 3 Job Discovery / Assisted Applications / Multi-Machine Sync, and Phase 4 Multi-User Platform Support), and [BACKLOG_FIXES.md](BACKLOG_FIXES.md) for screenshot-verified QA issues, cursor/UI polish items, LaTeX formatting audits, and Cloud API cost telemetry queued for upcoming commits.
 
 ## 🐛 Troubleshooting
 

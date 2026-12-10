@@ -45,11 +45,20 @@ The **Tauri 2 + React/TypeScript + FastAPI + MongoDB + Cloudinary** architecture
   - Persist `rawLatexCode`, `latexPromptContext`, `contentRefs`, and Cloudinary `pdfUrl` to MongoDB (`resumes` / `coverLetters`).
 - **Cross-Platform Packaging:** Wrap the React + Vite frontend and FastAPI sidecar inside **Tauri 2** for Linux, macOS, and Windows.
 
-#### Backlog (Pre-Generation Interactive Clarification)
-- **Gap-Detection & Candidate Clarification Prompting:** Before or during Stage 1 (Reasoner), detect required or high-impact details that cannot be reliably inferred from the job description, company research, or the MongoDB `professionals` database alone, and ask the candidate targeted follow-up questions in the UI (skippable when not applicable). Examples include:
-  - **Availability & Logistics:** Preferred start date, internship/contract duration (when applicable or left open in the posting), and location/relocation or work-authorization edge cases.
-  - **Subjective Fit & Motivation:** Role- or company-specific motivation (especially for Cover Letters or Networking Handouts when the candidate's database has no prior tie to the employer's domain), preferred emphasis/angle when multiple candidate tracks fit equally well, and optional salary/compensation expectations if requested.
-  - **Context Injection:** Feed the candidate's answers directly into the Stage 1 Reasoner blueprint and Stage 2 Cover Letter / Summary generation without persisting one-off job preferences into the permanent `professionals` profile (storing them only per application record in Phase 3's `applications` collection).
+#### Backlog (Near-Term UX, Prompt/LaTeX Fixes & Interactive Clarification)
+See [BACKLOG_FIXES.md](BACKLOG_FIXES.md) for screenshot-verified root causes and granular acceptance criteria across all items below:
+- **Pre-Generation Gap-Detection & Candidate Clarification:** Before or during Stage 1 (Reasoner), detect required or high-impact details that cannot be reliably inferred from the job description, company research, or the MongoDB `professionals` database alone, and ask the candidate targeted, skippable follow-up questions in the UI:
+  - *Availability & Logistics:* Preferred start date, internship/contract duration (when applicable or left open in the posting), and location/relocation or work-authorization edge cases.
+  - *Subjective Fit & Motivation:* Role- or company-specific motivation (especially for Cover Letters or Networking Handouts when the candidate's database has no prior tie to the employer's domain), preferred emphasis/angle when multiple candidate tracks fit equally well, and optional salary/compensation expectations if requested.
+  - *Context Injection:* Feed the candidate's answers directly into the Stage 1 Reasoner blueprint and Stage 2 Cover Letter / Summary generation without persisting one-off job preferences into the permanent `professionals` profile (storing them only per application record in Phase 3's `applications` collection).
+- **Batch AI Repair Action (`Fix All with AI` / `Fix Both with AI`):** Add a batch repair action alongside the single-slot compiler repair button to resolve LaTeX errors and 1-page overflows across all failed/overflowing documents in a multi-document batch in one step.
+- **Safe Read-Only In-Flight Inspection & Progress States:**
+  - Allow switching safely (read-only blueprint, read-only LaTeX, and PDF preview zoom/links) to already-finished documents while remaining documents in a batch are still generating, keeping all mutating and pipeline-interrupting actions disabled until completion or abort.
+  - Hide empty `CodeMirror 6`, `PDF Preview`, and `Compiler & AI Repair` boxes during active Stage 1/2 pipeline runs before output exists (showing a focused progressing status view), and clear stale PDF canvases immediately whenever `pdfUrl` resets to `null`.
+- **Application-Wide Mouse Cursor Audit:** Ensure copyable `StrategyBanner` prose uses `cursor-text`, locked/non-interactive batch status badges use `cursor-not-allowed`, clickable finished badges use `cursor-pointer`, and every interactive control across Linux/macOS/Windows carries the right semantic cursor.
+- **LaTeX Prompt, Strategy Routing & Sanitizer Polish Audit:**
+  - Standardize `\section{Professional Summary}` on `master_cv` (replacing `Summary`), normalize MongoDB `i18n_strings.about`/`tagline` `*bold*` markers so summaries render bold rather than italic, add a first-line paragraph tab indent on summaries for all resumes/Master CV except `networking_resume`, and strip `focusAreas` so no resume/CV prints unsolicited focus-area blocks.
+  - Omit Education start dates on `master_cv`, enforce uniform `\quad \textbar \quad` header separators on French Master CVs, keep clickable `\href` links consistently across all topics/languages/resumes, format multi-date achievements strictly as year-only `YYYY \& YYYY` with unbreakable `\mbox{...}` dates and escaped titles, prevent `targeted_resume` from auto-emitting `SEEKING ...` networking headlines, and audit bullet symbols across all strategies/languages (`\frenchbsetup{StandardItemLabels=true}` to eliminate French `--` bullets and enforce uniform nested bullets on PT-BR/FR/EN entries).
 
 ---
 
@@ -60,8 +69,11 @@ The **Tauri 2 + React/TypeScript + FastAPI + MongoDB + Cloudinary** architecture
 - **Structured Career Database Manager (CRUD UI):**
   - Full create/edit/reorder/archive interface for all `professionals` sub-collections (`experiences`, `education`, `projects`, `skills`, `languages`, `volunteering`, `achievements`, `interests`, `focusAreas`) with side-by-side `en` / `fr` / `pt-br` editing and live validation against `def-database-structure.md`.
   - Visual Cloudinary asset manager for profile photos (including automatic EXIF stripping and `ProfilePhoto_light.jpg` compression), signature PDFs, and portfolio media.
-- **Cost-Efficient Master CV Regeneration (Observed Cost Benchmark):**
-  - Live telemetry (December 2026) showed that generating `master_cv` across all 3 languages (`en`, `fr`, `pt-br`) via `gemini-4-hydrogen` with `ThinkingLevel.HIGH` consumes ~€0.60 (~€0.20/language) because the Master CV serializes the entire career database with zero omissions (whereas targeted/generalist resumes consume substantially less).
+- **Cost-Efficient Baseline Regeneration (Observed Cost Telemetry — December 10, 2026):**
+  - Observed live Cloud Gemini (`gemini-4-hydrogen`) session costs:
+    - `master_cv` × 3 languages (`en`, `fr`, `pt-br`): **~€1.00** (~€0.33/language) because Master CV serializes the full career database without omissions.
+    - `generalist_online_resume` × 3 languages (`en`, `fr`, `pt-br`): **~€0.36** (~€0.12/language).
+    - `targeted_resume` / `networking_resume` + `cover_letter` pair: **~€0.20** total (~€0.10/document).
   - Because `master_cv` omits nothing and only changes when MongoDB career entries are modified, Phase 2 will introduce a deterministic Python-to-LaTeX / low-thinking (`ThinkingLevel.LOW`) Master CV builder (optionally paired with Gemini implicit/explicit context caching) triggered automatically on DB edits, cutting multi-language Master CV regeneration cost by ~90%+.
 - **Multimodal Chat-Based Career Intake:**
   - Open-text, chat-style intake panel accepting raw notes, project READMEs, certificates, screenshots, or photos.
