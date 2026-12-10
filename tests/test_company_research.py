@@ -232,7 +232,78 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
         self.assertIn("Resolved Target Language: en", block)
         self.assertIn("ANGLO-SAXON STANDARD", block)
         self.assertIn("Employer Profile: multinational (Origin: US)", block)
+        self.assertIn("Employer Evaluation Lens:", block)
         self.assertIn("Company Web Brief: Global cloud provider.", block)
+
+    def test_expanded_archetypes_and_dual_query_engineering_focus(self) -> None:
+        """Verify scaleup, consulting (MBB vs EU), research_lab, public_institution, and hooks."""
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "products" in url and "Exotec" in url:
+                html_body = (
+                    "<table><tr><td>"
+                    "<a class='result-link' href='https://exotec.com/skypod'>Skypod</a>"
+                    "</td></tr><tr><td class='result-snippet'>"
+                    "Exotec builds Skypod autonomous warehouse robots powered by C++ and ROS."
+                    "</td></tr></table>"
+                )
+                return httpx.Response(200, text=html_body)
+            return httpx.Response(404)
+
+        with httpx.Client(transport=httpx.MockTransport(_handler)) as http:
+            client = CompanyResearchClient(http_client=http)
+            scaleup = client.resolve_strategy(
+                company="Exotec",
+                role="Robotics Engineer",
+                country="France",
+                job_description=(
+                    "We are looking for a robotics engineering intern to work with our "
+                    "distributed C++ team on autonomous systems."
+                ),
+                language="auto",
+            )
+            mbb = client.resolve_strategy(
+                company="McKinsey & Company",
+                role="Business Analyst Intern",
+                country="France",
+                language="auto",
+            )
+            eu_consulting = client.resolve_strategy(
+                company="Wavestone",
+                role="Consultant Cybersécurité",
+                country="France",
+                language="auto",
+            )
+            lab = client.resolve_strategy(
+                company="INRIA",
+                role="Research Intern",
+                country="France",
+                language="auto",
+            )
+            pub = client.resolve_strategy(
+                company="European Space Agency",
+                role="Flight Software Intern",
+                country="France",
+                language="auto",
+            )
+
+        self.assertEqual(scaleup.company_type, "scaleup")
+        self.assertEqual(scaleup.cultural_standard, "anglo_saxon")
+        self.assertIn("Skypod autonomous warehouse robots", scaleup.engineering_focus)
+
+        self.assertEqual(mbb.company_type, "consulting")
+        self.assertEqual(mbb.cultural_standard, "anglo_saxon")
+
+        self.assertEqual(eu_consulting.company_type, "consulting")
+        self.assertEqual(eu_consulting.cultural_standard, "continental")
+
+        self.assertEqual(lab.company_type, "research_lab")
+        self.assertEqual(lab.cultural_standard, "continental")
+        self.assertIn("research methodology", format_strategy_context_block(lab).lower())
+
+        self.assertEqual(pub.company_type, "public_institution")
+        self.assertEqual(pub.cultural_standard, "continental")
 
 
 if __name__ == "__main__":

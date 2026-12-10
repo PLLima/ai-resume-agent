@@ -25,9 +25,13 @@ CulturalStandardType = Literal["anglo_saxon", "continental"]
 ResolvedLanguageCode = Literal["en", "fr", "pt-br"]
 CompanyType = Literal[
     "startup",
+    "scaleup",
     "midsize",
     "multinational",
     "quant_ib",
+    "consulting",
+    "research_lab",
+    "public_institution",
     "local_corporate",
     "unknown",
 ]
@@ -44,6 +48,7 @@ class StrategyResolutionSchema(BaseModel):
     origin_country: str = ""
     rationale: str
     company_summary: str = ""
+    engineering_focus: str = ""
     sources: list[str] = Field(default_factory=list)
     corpus_precedent: str = ""
 

@@ -108,6 +108,7 @@ def _to_strategy_schema(resolution: StrategyResolution) -> StrategyResolutionSch
         origin_country=resolution.origin_country,
         rationale=resolution.rationale,
         company_summary=resolution.company_summary,
+        engineering_focus=resolution.engineering_focus,
         sources=list(resolution.sources),
         corpus_precedent=resolution.corpus_precedent,
     )

@@ -1,6 +1,7 @@
 """
-Web-grounded company research, company-type/origin classification,
-automatic target language inference, and CV cultural-standard resolution.
+Web-grounded company research, 9-archetype employer classification,
+dual-query engineering/product hook retrieval, automatic target language
+inference, employer evaluation rubrics, and CV cultural-standard resolution.
 """
 
 import html
@@ -18,9 +19,13 @@ CulturalStandard = Literal["anglo_saxon", "continental"]
 ResolvedLanguage = Literal["en", "fr", "pt-br"]
 CompanyType = Literal[
     "startup",
+    "scaleup",
     "midsize",
     "multinational",
     "quant_ib",
+    "consulting",
+    "research_lab",
+    "public_institution",
     "local_corporate",
     "unknown",
 ]
@@ -109,9 +114,31 @@ _QUANT_IB_COMPANIES: tuple[str, ...] = (
     "barclays",
     "blackrock",
     "bloomberg",
+)
+
+_MBB_STRATEGY_CONSULTANCIES: tuple[str, ...] = (
     "mckinsey",
     "bain",
     "bcg",
+    "boston consulting",
+    "oliver wyman",
+    "kearney",
+    "l.e.k.",
+)
+
+_EU_CONSULTANCIES: tuple[str, ...] = (
+    "capgemini",
+    "wavestone",
+    "sia partners",
+    "sopra steria",
+    "alten",
+    "altran",
+    "roland berger",
+    "accenture",
+    "deloitte",
+    "pwc",
+    "ey",
+    "kpmg",
 )
 
 _US_UK_MULTINATIONALS: tuple[str, ...] = (
@@ -138,29 +165,143 @@ _US_UK_MULTINATIONALS: tuple[str, ...] = (
     "cloudflare",
 )
 
+_SCALEUP_COMPANIES: tuple[str, ...] = (
+    "mistral",
+    "doctolib",
+    "qonto",
+    "alan",
+    "back market",
+    "dataiku",
+    "contentsquare",
+    "pigment",
+    "exotec",
+    "n26",
+    "revolut",
+    "monzo",
+    "klarna",
+    "celonis",
+    "hugging face",
+    "huggingface",
+    "deepl",
+    "mirakl",
+    "spendesk",
+    "swile",
+)
+
+_RESEARCH_LAB_COMPANIES: tuple[str, ...] = (
+    "inria",
+    "cnrs",
+    "cea",
+    "cern",
+    "fraunhofer",
+    "max planck",
+    "eth zurich",
+    "epfl",
+    "inserm",
+    "onera",
+    "pasteur",
+    "mit ",
+    "stanford",
+)
+
+_PUBLIC_INSTITUTIONS: tuple[str, ...] = (
+    "european space agency",
+    "esa",
+    "european commission",
+    "banque de france",
+    "european central bank",
+    "oecd",
+    "ocde",
+    "united nations",
+    "unesco",
+    "cnes",
+    "amf",
+)
+
 _QUANT_IB_RE = re.compile(
     r"\b(quantitative (?:hedge fund|trading|investment|research)|"
     r"proprietary trading|market maker|hedge fund|investment bank|wall street)\b",
     re.IGNORECASE,
 )
-
-_STARTUP_RE = re.compile(
-    r"\b(startup|start-up|scale-up|scaleup|series [a-e]\b|seed[- ]stage|"
-    r"venture[- ]backed|y combinator|station f|french tech|saas startup|early-stage)\b",
+_RESEARCH_LAB_RE = re.compile(
+    r"\b(research institute|national (?:laboratory|research)|academic lab|"
+    r"university (?:laboratory|research)|phd|doctoral|r&d institute|"
+    r"institut national de recherche|laboratoire de recherche)\b",
     re.IGNORECASE,
 )
-
+_PUBLIC_INSTITUTION_RE = re.compile(
+    r"\b(intergovernmental|government agency|public institution|central bank|"
+    r"european union agency|regulatory authority|ministry of|public sector)\b",
+    re.IGNORECASE,
+)
+_CONSULTING_RE = re.compile(
+    r"\b(management consulting|strategy consulting|consulting firm|"
+    r"advisory services|it consulting|cabinet de conseil|esn)\b",
+    re.IGNORECASE,
+)
+_SCALEUP_RE = re.compile(
+    r"\b(scale-up|scaleup|unicorn|series [b-f]\b|next40|french tech 120|"
+    r"hyper-growth|hypergrowth)\b",
+    re.IGNORECASE,
+)
+_STARTUP_RE = re.compile(
+    r"\b(startup|start-up|series a\b|seed[- ]stage|"
+    r"venture[- ]backed|y combinator|station f|saas startup|early-stage)\b",
+    re.IGNORECASE,
+)
 _MULTINATIONAL_RE = re.compile(
     r"\b(multinational|fortune 500|cac 40|dax|ftse 100|s&p 500|"
     r"global (?:leader|technology|software|bank|enterprise)|worldwide)\b",
     re.IGNORECASE,
 )
-
 _MIDSIZE_RE = re.compile(
     r"\b(mid-sized|midsized|medium-sized|sme|pme|eti|"
     r"boutique (?:consultancy|firm)|independent (?:engineering|software|consulting))\b",
     re.IGNORECASE,
 )
+
+_EVALUATION_LENS_BY_TYPE: dict[CompanyType, str] = {
+    "quant_ib": (
+        "Prioritize low-latency C++/Python engineering, algorithms, mathematical/statistical "
+        "modeling, and hard quantitative metrics; keep cover letter concise and analytical."
+    ),
+    "research_lab": (
+        "Prioritize research methodology, mathematical/ML modeling (multi-omic ML, ODE/Petri "
+        "Net simulation), academic honors (BRAFITEC), reproducibility, and alignment with lab axes."
+    ),
+    "consulting": (
+        "Prioritize quantified business outcomes, structured problem solving, leadership and "
+        "mentoring, academic excellence, and crisp executive clarity."
+    ),
+    "startup": (
+        "Prioritize end-to-end ownership, rapid shipping, full-stack/systems versatility, "
+        "and direct enthusiasm for the startup's specific product and technical bottlenecks."
+    ),
+    "scaleup": (
+        "Prioritize scalable architecture, product engineering velocity, cloud/AI deployment "
+        "impact, and concrete alignment with the scale-up's flagship platform."
+    ),
+    "public_institution": (
+        "Prioritize institutional mission alignment, formal register, analytical/regulatory "
+        "rigor, public impact, and multilingual capability."
+    ),
+    "multinational": (
+        "Prioritize production reliability, maintainable system architecture, cross-team "
+        "collaboration, and direct stack alignment with the target business unit."
+    ),
+    "midsize": (
+        "Prioritize pragmatic engineering impact, autonomy across the stack, client/product "
+        "delivery, and cultural fit."
+    ),
+    "local_corporate": (
+        "Prioritize domain reliability, structured engineering execution, relevant academic "
+        "pedigree, and genuine motivation for the firm's core industrial or financial sector."
+    ),
+    "unknown": (
+        "Prioritize direct JD technical stack overlap, measurable engineering outcomes, and "
+        "clear role alignment."
+    ),
+}
 
 _ORIGIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
@@ -253,11 +394,12 @@ _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 @dataclass(frozen=True)
 class CompanyProfile:
-    """Structured web-researched profile of the target employer."""
+    """Structured web-researched profile and engineering hooks of the target employer."""
 
     company_type: CompanyType = "unknown"
     origin_country: str = ""
     summary: str = ""
+    engineering_focus: str = ""
     sources: tuple[str, ...] = ()
 
 
@@ -278,13 +420,18 @@ class StrategyResolution:
         return self.company_profile.summary
 
     @property
+    def engineering_focus(self) -> str:
+        """Targeted web snippets covering employer products, stack, or recent engineering work."""
+        return self.company_profile.engineering_focus
+
+    @property
     def sources(self) -> tuple[str, ...]:
         """Reference URLs backing the company brief."""
         return self.company_profile.sources
 
     @property
     def company_type(self) -> CompanyType:
-        """Classified company category (startup, midsize, multinational, quant_ib, etc.)."""
+        """Classified employer archetype."""
         return self.company_profile.company_type
 
     @property
@@ -330,8 +477,13 @@ def detect_text_language(text: str) -> ResolvedLanguage | None:
     return top_lang
 
 
+def get_employer_evaluation_lens(company_type: CompanyType) -> str:
+    """Return concrete selection and cover-letter framing guidance for the employer archetype."""
+    return _EVALUATION_LENS_BY_TYPE.get(company_type, _EVALUATION_LENS_BY_TYPE["unknown"])
+
+
 def format_strategy_context_block(resolution: StrategyResolution) -> str:
-    """Build an explicit instruction header injecting the resolved standard & company brief."""
+    """Build an explicit instruction header injecting standard, rubric, and web context."""
     standard_label = (
         "ANGLO-SAXON STANDARD (strictly NO profile photo, NO Interests section, "
         "use \\small and metric density)"
@@ -347,20 +499,41 @@ def format_strategy_context_block(resolution: StrategyResolution) -> str:
         f"Resolved Target Language: {resolution.resolved_language}",
         f"Resolved Geographical Standard: {standard_label}",
         f"Employer Profile: {resolution.company_type}{origin_suffix}",
+        f"Employer Evaluation Lens: {get_employer_evaluation_lens(resolution.company_type)}",
         f"Strategy Rationale: {resolution.rationale}",
     ]
     if resolution.company_summary:
         lines.append(f"Company Web Brief: {resolution.company_summary}")
+    if resolution.engineering_focus:
+        lines.append(
+            f"Company Products & Engineering Context: {resolution.engineering_focus}"
+        )
     if resolution.corpus_precedent:
         lines.append(f"Historical Corpus Precedent: {resolution.corpus_precedent}")
     return "\n".join(lines)
 
 
+def _merge_unique_sources(primary: list[str], extra: list[str], limit: int = 3) -> list[str]:
+    seen: set[str] = set()
+    merged: list[str] = []
+    for url in [*primary, *extra]:
+        if url and url not in seen:
+            seen.add(url)
+            merged.append(url)
+            if len(merged) >= limit:
+                break
+    return merged
+
+
+def _matches_any(text: str, patterns: tuple[str, ...]) -> bool:
+    return any(item in text for item in patterns)
+
+
 class CompanyResearchClient:
     """
-    Fetches public company briefs (Wikipedia, DuckDuckGo Instant Answer, and
-    DuckDuckGo Lite web search snippets) and resolves strategy tier, company
-    type, target language, and Anglo-Saxon vs. Continental standard.
+    Performs dual-query public web research (Wikipedia, DuckDuckGo Instant Answer,
+    and DuckDuckGo Lite corporate + engineering/product snippets) and resolves
+    strategy tier, employer archetype, target language, and CV cultural standard.
     """
 
     def __init__(
@@ -451,14 +624,10 @@ class CompanyResearchClient:
         abstract_url = str(payload.get("AbstractURL") or "").strip()
         return (trimmed, [abstract_url] if abstract_url else [])
 
-    def _query_duckduckgo_web(
-        self, company: str, country: str = ""
+    def _query_duckduckgo_lite(
+        self, query_text: str, *, max_chars: int = 600
     ) -> tuple[str, list[str]]:
-        query_parts = [company, "company", "headquarters"]
-        if country.strip() and country.strip().lower() not in {"unknown-country", "none"}:
-            query_parts.append(country.strip())
-        query = quote(" ".join(query_parts))
-        url = f"https://lite.duckduckgo.com/lite/?q={query}"
+        url = f"https://lite.duckduckgo.com/lite/?q={quote(query_text)}"
         response = self._get_response(url, "text/html")
         if response is None:
             return ("", [])
@@ -479,17 +648,16 @@ class CompanyResearchClient:
         ][:2]
         combined = " ".join(snippets)
         trimmed = (
-            combined[:600].rsplit(" ", 1)[0] + "..." if len(combined) > 600 else combined
+            combined[:max_chars].rsplit(" ", 1)[0] + "..."
+            if len(combined) > max_chars
+            else combined
         )
         return (trimmed, links)
 
     def fetch_company_context(
         self, company: str, country: str = ""
     ) -> tuple[str, list[str]]:
-        """
-        Query Wikipedia, DuckDuckGo Instant Answer, and DuckDuckGo Lite web search
-        snippets (crucial for startups & mid-sized firms) for a concise company brief.
-        """
+        """Query Wikipedia, DuckDuckGo Instant Answer, and DuckDuckGo Lite for employer profile."""
         cleaned = company.strip()
         if cleaned.lower() in _PLACEHOLDER_COMPANIES:
             return ("", [])
@@ -502,7 +670,21 @@ class CompanyResearchClient:
         if summary:
             return (summary, sources)
 
-        return self._query_duckduckgo_web(cleaned, country)
+        query_parts = [cleaned, "company", "headquarters"]
+        if country.strip() and country.strip().lower() not in {"unknown-country", "none"}:
+            query_parts.append(country.strip())
+        return self._query_duckduckgo_lite(" ".join(query_parts))
+
+    def fetch_engineering_focus(
+        self, company: str, role: str = ""
+    ) -> tuple[str, list[str]]:
+        """Query DuckDuckGo Lite for concrete employer products, engineering stack, and news."""
+        cleaned = company.strip()
+        if cleaned.lower() in _PLACEHOLDER_COMPANIES:
+            return ("", [])
+        role_hint = role.strip() or "engineering"
+        query_text = f"{cleaned} {role_hint} products technology"
+        return self._query_duckduckgo_lite(query_text, max_chars=450)
 
     def resolve_strategy(
         self,
@@ -515,8 +697,8 @@ class CompanyResearchClient:
         language: str = "auto",
     ) -> StrategyResolution:
         """
-        Resolve the active resume strategy tier, company type/origin, target language,
-        and Anglo-Saxon vs. Continental standard using fresh web research and JD signals.
+        Resolve active strategy tier, 9-archetype employer profile, target language,
+        and Anglo-Saxon vs. Continental standard using dual-query web research and JD signals.
         """
         resolved_strategy: ResolvedStrategy = self._resolve_tier(
             requested_strategy, role, job_description
@@ -524,17 +706,16 @@ class CompanyResearchClient:
         explicit_lang = normalize_explicit_language(language)
 
         if resolved_strategy == "master_cv":
-            final_lang: ResolvedLanguage = explicit_lang or "en"
             return StrategyResolution(
                 strategy="master_cv",
                 cultural_standard="continental",
-                resolved_language=final_lang,
+                resolved_language=explicit_lang or "en",
                 rationale="Master CV always follows the comprehensive archival Continental format.",
                 company_profile=CompanyProfile(),
             )
 
         if resolved_strategy == "generalist_online_resume":
-            final_lang = explicit_lang or "en"
+            final_lang: ResolvedLanguage = explicit_lang or "en"
             standard: CulturalStandard = (
                 "anglo_saxon" if final_lang == "en" else "continental"
             )
@@ -551,12 +732,17 @@ class CompanyResearchClient:
                 company_profile=CompanyProfile(),
             )
 
-        company_summary, sources = self.fetch_company_context(company, country)
+        company_summary, profile_sources = self.fetch_company_context(company, country)
+        engineering_focus, eng_sources = self.fetch_engineering_focus(company, role)
+        if engineering_focus and engineering_focus == company_summary:
+            engineering_focus = ""
+
         profile = self._classify_company_profile(
             company=company,
             job_description=job_description,
             summary=company_summary,
-            sources=sources,
+            engineering_focus=engineering_focus,
+            sources=_merge_unique_sources(profile_sources, eng_sources),
         )
         resolved_language, lang_reason = self._infer_target_language(
             explicit_lang=explicit_lang,
@@ -599,46 +785,80 @@ class CompanyResearchClient:
         return "targeted_resume"
 
     @staticmethod
+    def _detect_origin_country(company_lower: str, summary: str) -> str:
+        if _matches_any(company_lower, _US_UK_MULTINATIONALS) or _matches_any(
+            company_lower, _MBB_STRATEGY_CONSULTANCIES
+        ):
+            return "US"
+        for candidate_origin, pattern in _ORIGIN_PATTERNS:
+            if pattern.search(summary):
+                return candidate_origin
+        return ""
+
+    @staticmethod
+    def _detect_company_type(
+        company_lower: str, combined: str, summary: str, origin_country: str
+    ) -> CompanyType:
+        if _matches_any(company_lower, _QUANT_IB_COMPANIES) or bool(
+            _QUANT_IB_RE.search(combined)
+        ):
+            return "quant_ib"
+        if _matches_any(company_lower, _RESEARCH_LAB_COMPANIES) or bool(
+            _RESEARCH_LAB_RE.search(combined)
+        ):
+            return "research_lab"
+        if _matches_any(company_lower, _PUBLIC_INSTITUTIONS) or bool(
+            _PUBLIC_INSTITUTION_RE.search(combined)
+        ):
+            return "public_institution"
+        if any(
+            (
+                _matches_any(company_lower, _MBB_STRATEGY_CONSULTANCIES),
+                _matches_any(company_lower, _EU_CONSULTANCIES),
+                bool(_CONSULTING_RE.search(combined)),
+            )
+        ):
+            return "consulting"
+        if _matches_any(company_lower, _US_UK_MULTINATIONALS):
+            return "multinational"
+        if _matches_any(company_lower, _SCALEUP_COMPANIES) or bool(
+            _SCALEUP_RE.search(combined)
+        ):
+            return "scaleup"
+        if _STARTUP_RE.search(combined):
+            return "startup"
+        if _MULTINATIONAL_RE.search(summary):
+            return "multinational"
+        if _MIDSIZE_RE.search(combined):
+            return "midsize"
+        if origin_country:
+            return "local_corporate"
+        return "unknown"
+
+    @classmethod
     def _classify_company_profile(
+        cls,
         *,
         company: str,
         job_description: str,
         summary: str,
+        engineering_focus: str,
         sources: list[str],
     ) -> CompanyProfile:
         company_lower = company.strip().lower()
-        combined = f"{summary} {job_description}"
-
-        origin_country = ""
-        if any(firm in company_lower for firm in _US_UK_MULTINATIONALS):
+        combined = f"{summary} {engineering_focus} {job_description}"
+        origin_country = cls._detect_origin_country(company_lower, summary)
+        company_type = cls._detect_company_type(
+            company_lower, combined, summary, origin_country
+        )
+        if company_type == "quant_ib" and not origin_country:
             origin_country = "US"
-        else:
-            for candidate_origin, pattern in _ORIGIN_PATTERNS:
-                if pattern.search(summary):
-                    origin_country = candidate_origin
-                    break
-
-        company_type: CompanyType = "unknown"
-        if any(firm in company_lower for firm in _QUANT_IB_COMPANIES) or bool(
-            _QUANT_IB_RE.search(combined)
-        ):
-            company_type = "quant_ib"
-            origin_country = origin_country or "US"
-        elif any(firm in company_lower for firm in _US_UK_MULTINATIONALS):
-            company_type = "multinational"
-        elif _STARTUP_RE.search(combined):
-            company_type = "startup"
-        elif _MULTINATIONAL_RE.search(summary):
-            company_type = "multinational"
-        elif _MIDSIZE_RE.search(combined):
-            company_type = "midsize"
-        elif origin_country:
-            company_type = "local_corporate"
 
         return CompanyProfile(
             company_type=company_type,
             origin_country=origin_country,
             summary=summary,
+            engineering_focus=engineering_focus,
             sources=tuple(sources),
         )
 
@@ -704,6 +924,7 @@ class CompanyResearchClient:
         profile: CompanyProfile,
         resolved_language: ResolvedLanguage,
     ) -> tuple[CulturalStandard, str]:
+        company_lower = company.strip().lower()
         country_lower = country.strip().lower()
         company_label = company.strip() or "the target firm"
 
@@ -725,6 +946,17 @@ class CompanyResearchClient:
                 ),
             )
 
+        if profile.company_type == "consulting" and _matches_any(
+            company_lower, _MBB_STRATEGY_CONSULTANCIES
+        ):
+            return (
+                "anglo_saxon",
+                (
+                    f"'{company_label}' is a global Tier-1 strategy consultancy; "
+                    "applying Anglo-Saxon standard (no photo, impact-dense layout)."
+                ),
+            )
+
         if profile.origin_country in _ANGLO_ORIGINS:
             return (
                 "anglo_saxon",
@@ -734,11 +966,11 @@ class CompanyResearchClient:
                 ),
             )
 
-        if profile.company_type == "startup" and resolved_language == "en":
+        if profile.company_type in {"startup", "scaleup"} and resolved_language == "en":
             return (
                 "anglo_saxon",
                 (
-                    f"'{company_label}' is an English-working startup/scale-up; "
+                    f"'{company_label}' is an English-working {profile.company_type}; "
                     "applying Anglo-Saxon standard (no photo, no Interests)."
                 ),
             )
