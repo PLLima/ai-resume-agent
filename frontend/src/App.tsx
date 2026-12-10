@@ -18,6 +18,8 @@ import type {
   DocumentType,
   GenerateRequest,
   HealthResponse,
+  LanguageCode,
+  RequestedStrategyType,
   SaveDocumentResponse,
   StrategyResolution,
   StrategyType,
@@ -56,9 +58,11 @@ interface AppProps {
 
 const INITIAL_FORM: StudioFormState = {
   workflowMode: 'application',
-  documentMode: 'resume',
+  includeResume: true,
+  includeCoverLetter: false,
+  networkingHandout: false,
   baselineStrategy: 'generalist_online_resume',
-  language: 'en',
+  baselineLanguage: 'en',
   role: '',
   company: '',
   country: '',
@@ -78,6 +82,16 @@ function createEmptyDocSlot(): DocumentSlotState {
 
 function getDocumentLabel(docType: DocumentType): string {
   return docType === 'resume' ? 'Resume' : 'Cover Letter';
+}
+
+function deriveDocumentMode(form: StudioFormState): DocumentMode {
+  if (form.workflowMode === 'baseline') {
+    return 'resume';
+  }
+  if (form.includeResume && form.includeCoverLetter) {
+    return 'both';
+  }
+  return form.includeCoverLetter ? 'cover_letter' : 'resume';
 }
 
 export function App({ api = studioApi }: AppProps) {
@@ -144,26 +158,43 @@ export function App({ api = studioApi }: AppProps) {
   );
 
   const handleFormChange = (patch: Partial<StudioFormState>) => {
-    setForm((prev) => {
-      const next = { ...prev, ...patch };
-      if (next.workflowMode === 'baseline') {
-        next.documentMode = 'resume';
-      }
-      return next;
-    });
-    if (patch.workflowMode === 'baseline' || patch.documentMode === 'resume') {
+    const next: StudioFormState = { ...form, ...patch };
+    setForm(next);
+
+    if (next.workflowMode === 'baseline') {
       setActiveDocument('resume');
-    } else if (patch.documentMode === 'cover_letter') {
+    } else if (next.includeResume && !next.includeCoverLetter) {
+      setActiveDocument('resume');
+    } else if (!next.includeResume && next.includeCoverLetter) {
       setActiveDocument('cover_letter');
     }
   };
 
-  const getEffectiveStrategy = (): StrategyType => {
-    if (form.workflowMode === 'baseline') {
-      return form.baselineStrategy;
-    }
-    return strategyResolution?.strategy ?? 'targeted_resume';
-  };
+  const effectiveStrategy: StrategyType =
+    form.workflowMode === 'baseline'
+      ? form.baselineStrategy
+      : strategyResolution?.strategy ??
+        (form.includeResume && form.networkingHandout
+          ? 'networking_resume'
+          : 'targeted_resume');
+
+  const effectiveLanguage: LanguageCode =
+    form.workflowMode === 'baseline'
+      ? form.baselineLanguage
+      : strategyResolution?.resolved_language ?? 'en';
+
+  const effectiveCompany =
+    form.workflowMode === 'baseline'
+      ? 'none'
+      : form.company.trim() || 'unknown-company';
+
+  const effectiveCountry =
+    form.workflowMode === 'baseline'
+      ? 'france'
+      : form.country.trim() || 'unknown-country';
+
+  const effectiveRole =
+    form.workflowMode === 'baseline' ? resolvedRole : form.role.trim() || resolvedRole;
 
   const applyCompileOutcome = useCallback(
     (docType: DocumentType, result: CompileResponse | null) => {
@@ -185,21 +216,34 @@ export function App({ api = studioApi }: AppProps) {
 
   const buildGenerateRequest = (
     overrideMode?: DocumentMode,
-    overrideStrategy?: StrategyType | 'auto',
+    overrideStrategy?: RequestedStrategyType,
   ): GenerateRequest => {
-    const mode: DocumentMode =
-      overrideMode ??
-      (form.workflowMode === 'baseline' ? 'resume' : form.documentMode);
+    if (form.workflowMode === 'baseline') {
+      return {
+        document_type: 'resume',
+        document_mode: 'resume',
+        language: form.baselineLanguage,
+        strategy: overrideStrategy ?? form.baselineStrategy,
+        role: null,
+        company: 'none',
+        country: 'france',
+        job_description: '',
+      };
+    }
+
+    const mode: DocumentMode = overrideMode ?? deriveDocumentMode(form);
     const primaryType: DocumentType =
       mode === 'cover_letter' ? 'cover_letter' : 'resume';
-    const requestedStrategy =
+    const requestedStrategy: RequestedStrategyType =
       overrideStrategy ??
-      (form.workflowMode === 'baseline' ? form.baselineStrategy : 'auto');
+      (form.includeResume && form.networkingHandout
+        ? 'networking_resume'
+        : 'auto');
 
     return {
       document_type: primaryType,
       document_mode: mode,
-      language: form.language,
+      language: 'auto',
       strategy: requestedStrategy,
       role: form.role.trim() || null,
       company: form.company.trim() || 'unknown-company',
@@ -291,7 +335,11 @@ export function App({ api = studioApi }: AppProps) {
     for (const target of targets) {
       updateDoc(target, (prev) => ({ ...prev, saveResult: null }));
     }
-    setStatusMessage('Researching company and starting pipeline...');
+    setStatusMessage(
+      form.workflowMode === 'baseline'
+        ? 'Starting baseline generation pipeline...'
+        : 'Researching company profile and starting pipeline...',
+    );
 
     try {
       await api.streamPipeline(request, handleStreamEvent, controller.signal);
@@ -307,11 +355,10 @@ export function App({ api = studioApi }: AppProps) {
   const handleDraftBlueprint = async () => {
     const controller = startOperation();
     setActiveTab('blueprint');
-    const isBoth =
-      form.workflowMode === 'application' && form.documentMode === 'both';
+    const mode = deriveDocumentMode(form);
 
     try {
-      if (isBoth) {
+      if (mode === 'both') {
         setActiveDocument('resume');
         setStatusMessage('Drafting Stage 1 blueprint for Resume...');
         const resumeRes = await api.generateBlueprint(
@@ -332,6 +379,7 @@ export function App({ api = studioApi }: AppProps) {
         setActiveDocument('cover_letter');
         setStatusMessage('Drafting aligned Stage 1 blueprint for Cover Letter...');
         const clReq = buildGenerateRequest('cover_letter', resumeRes.strategy);
+        clReq.language = resumeRes.language;
         clReq.job_description = [
           form.jobDescription.trim(),
           `Aligned Resume Blueprint:\n${resumeRes.blueprint}`,
@@ -349,9 +397,7 @@ export function App({ api = studioApi }: AppProps) {
         );
       } else {
         const targetDoc: DocumentType =
-          form.workflowMode === 'baseline' || form.documentMode === 'resume'
-            ? 'resume'
-            : 'cover_letter';
+          mode === 'cover_letter' ? 'cover_letter' : 'resume';
         setActiveDocument(targetDoc);
         setStatusMessage(
           `Running Stage 1 (Reasoner) for ${getDocumentLabel(targetDoc)}...`,
@@ -386,7 +432,6 @@ export function App({ api = studioApi }: AppProps) {
   };
 
   const currentDoc = docs[activeDocument];
-  const effectiveStrategy = getEffectiveStrategy();
 
   const handleGenerateLatexFromBlueprint = async () => {
     if (!currentDoc.blueprint.trim()) {
@@ -403,11 +448,11 @@ export function App({ api = studioApi }: AppProps) {
         {
           blueprint: currentDoc.blueprint,
           document_type: targetDoc,
-          language: form.language,
+          language: effectiveLanguage,
           strategy: effectiveStrategy,
-          role: form.role.trim() || resolvedRole,
-          company: form.company.trim() || 'unknown-company',
-          country: form.country.trim() || 'unknown-country',
+          role: effectiveRole,
+          company: effectiveCompany,
+          country: effectiveCountry,
           compile_pdf: true,
         },
         controller.signal,
@@ -444,11 +489,11 @@ export function App({ api = studioApi }: AppProps) {
         {
           latex_code: currentDoc.latexCode,
           document_type: targetDoc,
-          language: form.language,
+          language: effectiveLanguage,
           strategy: effectiveStrategy,
-          role: form.role.trim() || resolvedRole,
-          company: form.company.trim() || 'unknown-company',
-          country: form.country.trim() || 'unknown-country',
+          role: effectiveRole,
+          company: effectiveCompany,
+          country: effectiveCountry,
         },
         controller.signal,
       );
@@ -484,11 +529,11 @@ export function App({ api = studioApi }: AppProps) {
           latex_code: currentDoc.latexCode,
           error_feedback: currentDoc.fixFeedback,
           document_type: targetDoc,
-          language: form.language,
+          language: effectiveLanguage,
           strategy: effectiveStrategy,
-          role: form.role.trim() || resolvedRole,
-          company: form.company.trim() || 'unknown-company',
-          country: form.country.trim() || 'unknown-country',
+          role: effectiveRole,
+          company: effectiveCompany,
+          country: effectiveCountry,
           page_count: currentDoc.compileResult?.page_count ?? null,
           compile_pdf: true,
         },
@@ -527,11 +572,11 @@ export function App({ api = studioApi }: AppProps) {
       {
         professional_id: professionalId,
         document_type: targetDoc,
-        language: form.language,
+        language: effectiveLanguage,
         strategy: effectiveStrategy,
-        role: form.role.trim() || resolvedRole,
-        company: form.company.trim() || 'unknown-company',
-        country: form.country.trim() || 'unknown-country',
+        role: effectiveRole,
+        company: effectiveCompany,
+        country: effectiveCountry,
         blueprint: slot.blueprint,
         latex_code: slot.latexCode,
         artifact_id: slot.compileResult.artifact_id,
@@ -598,7 +643,9 @@ export function App({ api = studioApi }: AppProps) {
       docs.cover_letter.compileResult,
   );
   const showDocumentSwitcher =
-    (form.workflowMode === 'application' && form.documentMode === 'both') ||
+    (form.workflowMode === 'application' &&
+      form.includeResume &&
+      form.includeCoverLetter) ||
     (hasResumeContent && hasCoverLetterContent);
   const canSaveBoth = Boolean(
     docs.resume.compileResult?.artifact_id &&

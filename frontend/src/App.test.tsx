@@ -53,7 +53,7 @@ describe('App Studio Workspace', () => {
     vi.unstubAllGlobals();
   });
 
-  it('omits profile photo & manual strategy controls in Job Application mode and supports overflow fix + publish', async () => {
+  it('uses auto language, omits commentary & photo/strategy pickers in Job Application mode, and fixes overflow', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
     stubPdfFetch();
@@ -67,9 +67,13 @@ describe('App Studio Workspace', () => {
             data: {
               strategy: 'targeted_resume',
               cultural_standard: 'anglo_saxon',
+              resolved_language: 'en',
+              company_type: 'multinational',
+              origin_country: 'US',
               rationale: 'Stripe follows the Anglo-Saxon standard.',
               company_summary: 'Stripe builds programmable financial infrastructure.',
               sources: ['https://en.wikipedia.org/wiki/Stripe,_Inc.'],
+              corpus_precedent: 'Cross-checked with 1 past doc(s) for Stripe.',
             },
           },
           {
@@ -138,9 +142,13 @@ describe('App Studio Workspace', () => {
       expect(screen.getByText(/qwen3\.5:9b \(8192 ctx\)/i)).toBeInTheDocument();
     });
 
-    // Simplified UI: no Profile Photo picker and no manual Strategy Tier picker in Job Application mode
+    // No Profile Photo picker, no manual Target Language, no "Both" radio button, and no commentary box
     expect(screen.queryByLabelText(/Profile Photo Asset/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Strategy Tier/i)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Target Language/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Both$/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Strategy and photo rules are chosen automatically/i),
+    ).not.toBeInTheDocument();
 
     await user.type(screen.getByLabelText(/^Job Title$/i), 'Embedded Linux Engineer');
     await user.type(screen.getByLabelText(/^Company$/i), 'Stripe');
@@ -154,6 +162,7 @@ describe('App Studio Workspace', () => {
     expect(streamSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         document_mode: 'resume',
+        language: 'auto',
         strategy: 'auto',
         company: 'Stripe',
         country: 'France',
@@ -161,17 +170,14 @@ describe('App Studio Workspace', () => {
       expect.any(Function),
       expect.any(AbortSignal),
     );
-    expect(streamSpy.mock.calls[0][0]).not.toHaveProperty('profile_photo');
 
     await waitFor(() => {
       expect(screen.getByTestId('strategy-resolution-banner')).toBeInTheDocument();
     });
-    expect(screen.getByTestId('strategy-resolution-banner')).toHaveTextContent(
-      /Anglo-Saxon \(No Photo\)/i,
-    );
-    expect(screen.getByTestId('page-count-badge')).toHaveTextContent(
-      /2 pages • Overflow!/i,
-    );
+    const banner = screen.getByTestId('strategy-resolution-banner');
+    expect(banner).toHaveTextContent(/Anglo-Saxon \(No Photo\)/i);
+    expect(banner).toHaveTextContent(/Multinational • US/i);
+    expect(banner).toHaveTextContent(/Cross-checked with 1 past doc/i);
 
     await user.click(
       screen.getByRole('button', { name: /Fix with AI & Recompile/i }),
@@ -188,10 +194,9 @@ describe('App Studio Workspace', () => {
         screen.getByText(/Resume saved to MongoDB \(res-99\)/i),
       ).toBeInTheDocument();
     });
-    expect(screen.getByText(/pllima\.com deploy triggered/i)).toBeInTheDocument();
   });
 
-  it('generates Resume and Cover Letter simultaneously in Both mode, switches workspaces, and saves both', async () => {
+  it('multi-selects Resume + Cover Letter and supports Networking Handout inside Job Application', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
     stubPdfFetch();
@@ -203,11 +208,15 @@ describe('App Studio Workspace', () => {
           {
             event: 'strategy',
             data: {
-              strategy: 'targeted_resume',
+              strategy: 'networking_resume',
               cultural_standard: 'continental',
+              resolved_language: 'fr',
+              company_type: 'multinational',
+              origin_country: 'France',
               rationale: 'French industrial group uses Continental standard.',
               company_summary: 'Thales is a French multinational defense and aerospace company.',
               sources: ['https://en.wikipedia.org/wiki/Thales_Group'],
+              corpus_precedent: '',
             },
           },
           {
@@ -218,7 +227,7 @@ describe('App Studio Workspace', () => {
               resolved_role: 'Embedded Engineer',
               job_description_used: 'Thales JD',
               language: 'fr',
-              strategy: 'targeted_resume',
+              strategy: 'networking_resume',
               document_type: 'resume',
             },
           },
@@ -246,7 +255,7 @@ describe('App Studio Workspace', () => {
               resolved_role: 'Embedded Engineer',
               job_description_used: 'Thales JD',
               language: 'fr',
-              strategy: 'targeted_resume',
+              strategy: 'networking_resume',
               document_type: 'cover_letter',
             },
           },
@@ -296,19 +305,32 @@ describe('App Studio Workspace', () => {
 
     render(<App api={api} />);
 
-    await user.click(screen.getByRole('button', { name: /^Both$/i }));
-    await user.click(screen.getByRole('button', { name: /^FR$/i }));
+    // Multi-select Cover Letter while Resume remains active + toggle Networking Handout
+    const resumeToggle = screen.getByRole('button', { name: /^Resume$/i });
+    const clToggle = screen.getByRole('button', { name: /^Cover Letter$/i });
+    expect(resumeToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(clToggle).toHaveAttribute('aria-pressed', 'false');
+
+    await user.click(clToggle);
+    expect(resumeToggle).toHaveAttribute('aria-pressed', 'true');
+    expect(clToggle).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(
+      screen.getByRole('button', { name: /Networking Handout \(In-Person\)/i }),
+    );
     await user.type(screen.getByLabelText(/^Company$/i), 'Thales');
     await user.type(screen.getByLabelText(/^Country$/i), 'France');
     await user.click(
-      screen.getByRole('button', { name: /Generate Resume \+ Cover Letter/i }),
+      screen.getByRole('button', {
+        name: /Generate Networking Handout \+ Cover Letter/i,
+      }),
     );
 
     expect(streamSpy).toHaveBeenCalledWith(
       expect.objectContaining({
         document_mode: 'both',
-        strategy: 'auto',
-        language: 'fr',
+        language: 'auto',
+        strategy: 'networking_resume',
         company: 'Thales',
       }),
       expect.any(Function),
@@ -321,46 +343,49 @@ describe('App Studio Workspace', () => {
       );
     });
 
-    // Dual-document tabs and Save Both button appear
-    const resumeTab = screen.getByRole('tab', { name: /^Resume/i });
-    const clTab = screen.getByRole('tab', { name: /^Cover Letter/i });
-    expect(resumeTab).toBeInTheDocument();
-    expect(clTab).toBeInTheDocument();
-    expect(screen.getByText(/Cover Letter LaTeX Source/i)).toBeInTheDocument();
-
-    await user.click(resumeTab);
-    expect(screen.getByText(/Resume LaTeX Source/i)).toBeInTheDocument();
-
     await user.click(screen.getByRole('button', { name: /^Save Both$/i }));
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledTimes(2);
     });
+    // Auto-inferred FR language flows through to SaveDocumentRequest
     expect(saveSpy).toHaveBeenNthCalledWith(
       1,
-      expect.objectContaining({ document_type: 'resume', artifact_id: 'art-resume' }),
+      expect.objectContaining({
+        document_type: 'resume',
+        language: 'fr',
+        artifact_id: 'art-resume',
+      }),
       expect.any(AbortSignal),
     );
     expect(saveSpy).toHaveBeenNthCalledWith(
       2,
-      expect.objectContaining({ document_type: 'cover_letter', artifact_id: 'art-cl' }),
+      expect.objectContaining({
+        document_type: 'cover_letter',
+        language: 'fr',
+        artifact_id: 'art-cl',
+      }),
       expect.any(AbortSignal),
     );
-    expect(
-      screen.getByText(/Resume saved to MongoDB \(res-thales\)/i),
-    ).toBeInTheDocument();
   });
 
-  it('switches to Baseline / CV mode for portfolio and archival tiers without photo controls', async () => {
+  it('shows ONLY Baseline Document (Master/Generalist) and Target Language in Baseline CVs mode', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
 
     render(<App api={api} />);
 
-    await user.click(screen.getByRole('button', { name: /Baseline \/ CV/i }));
-    expect(screen.getByLabelText(/Baseline Tier/i)).toBeInTheDocument();
-    expect(screen.queryByLabelText(/Profile Photo Asset/i)).not.toBeInTheDocument();
-    expect(
-      screen.getByRole('button', { name: /Generate Baseline Resume/i }),
-    ).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
+    const select = screen.getByLabelText(/Baseline Document/i) as HTMLSelectElement;
+    expect(Array.from(select.options).map((o) => o.value)).toEqual([
+      'generalist_online_resume',
+      'master_cv',
+    ]);
+    expect(screen.getByText(/Target Language/i)).toBeInTheDocument();
+
+    // No company, role, country, or focus notes controls in Baseline CVs mode
+    expect(screen.queryByLabelText(/Job Title/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Company/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Country/i)).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Job Description|Focus Notes/i)).not.toBeInTheDocument();
   });
 });

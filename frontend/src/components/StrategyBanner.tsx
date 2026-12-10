@@ -1,5 +1,5 @@
-import { Compass, ExternalLink, Globe } from 'lucide-react';
-import type { StrategyResolution, StrategyType } from '../api/types';
+import { Building2, Compass, Database, ExternalLink, Globe, Languages } from 'lucide-react';
+import type { CompanyType, StrategyResolution, StrategyType } from '../api/types';
 
 interface StrategyBannerProps {
   resolution: StrategyResolution;
@@ -12,6 +12,15 @@ const STRATEGY_LABELS: Record<StrategyType, string> = {
   master_cv: 'Master CV',
 };
 
+const COMPANY_TYPE_LABELS: Record<CompanyType, string> = {
+  startup: 'Startup',
+  midsize: 'Mid-sized',
+  multinational: 'Multinational',
+  quant_ib: 'Quant / IB',
+  local_corporate: 'Local Corporate',
+  unknown: '',
+};
+
 function formatSourceHost(url: string): string {
   try {
     return new URL(url).hostname.replace(/^www\./, '');
@@ -22,6 +31,10 @@ function formatSourceHost(url: string): string {
 
 export function StrategyBanner({ resolution }: StrategyBannerProps) {
   const isAnglo = resolution.cultural_standard === 'anglo_saxon';
+  const companyTypeLabel = COMPANY_TYPE_LABELS[resolution.company_type];
+  const employerBadge = [companyTypeLabel, resolution.origin_country]
+    .filter(Boolean)
+    .join(' • ');
 
   return (
     <div
@@ -33,6 +46,10 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
           <Compass className="h-3 w-3" />
           {STRATEGY_LABELS[resolution.strategy]}
         </span>
+        <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-panel px-2.5 py-0.5 text-[11px] font-semibold text-text-primary">
+          <Languages className="h-3 w-3 text-text-muted" />
+          {resolution.resolved_language.toUpperCase()}
+        </span>
         <span
           className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold ${
             isAnglo
@@ -43,6 +60,12 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
           <Globe className="h-3 w-3" />
           {isAnglo ? 'Anglo-Saxon (No Photo)' : 'Continental (Photo + Interests)'}
         </span>
+        {employerBadge && (
+          <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-panel px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">
+            <Building2 className="h-3 w-3 text-text-muted" />
+            {employerBadge}
+          </span>
+        )}
         <span className="text-[11px] text-text-secondary">
           {resolution.rationale}
         </span>
@@ -63,6 +86,13 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
               <ExternalLink className="h-2.5 w-2.5" />
             </a>
           ))}
+        </div>
+      )}
+
+      {resolution.corpus_precedent && (
+        <div className="flex items-center gap-1.5 text-[11px] text-text-muted">
+          <Database className="h-3 w-3 shrink-0 text-accent" />
+          <span>{resolution.corpus_precedent}</span>
         </div>
       )}
     </div>

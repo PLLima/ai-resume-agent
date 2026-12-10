@@ -74,9 +74,13 @@ describe('StudioApiClient', () => {
     const mockResolution = {
       strategy: 'targeted_resume',
       cultural_standard: 'anglo_saxon',
+      resolved_language: 'en',
+      company_type: 'multinational',
+      origin_country: 'US',
       rationale: 'Stripe follows the Anglo-Saxon standard.',
       company_summary: 'Stripe is an Irish-American financial services firm.',
       sources: ['https://en.wikipedia.org/wiki/Stripe,_Inc.'],
+      corpus_precedent: '',
     };
 
     vi.stubGlobal(
@@ -107,7 +111,7 @@ describe('StudioApiClient', () => {
       start(controller) {
         controller.enqueue(
           encoder.encode(
-            'event: strategy\ndata: {"strategy":"targeted_resume","cultural_standard":"continental","rationale":"French firm.","company_summary":"Thales Group.","sources":[]}\n\n',
+            'event: strategy\ndata: {"strategy":"targeted_resume","cultural_standard":"continental","resolved_language":"fr","company_type":"multinational","origin_country":"France","rationale":"French firm.","company_summary":"Thales Group.","sources":[],"corpus_precedent":""}\n\n',
           ),
         );
         controller.enqueue(
@@ -150,9 +154,13 @@ describe('StudioApiClient', () => {
         data: {
           strategy: 'targeted_resume',
           cultural_standard: 'continental',
+          resolved_language: 'fr',
+          company_type: 'multinational',
+          origin_country: 'France',
           rationale: 'French firm.',
           company_summary: 'Thales Group.',
           sources: [],
+          corpus_precedent: '',
         },
       },
       {

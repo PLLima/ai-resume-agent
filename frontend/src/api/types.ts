@@ -10,6 +10,14 @@ export type StrategyType =
 export type RequestedStrategyType = 'auto' | StrategyType;
 export type CulturalStandard = 'anglo_saxon' | 'continental';
 export type LanguageCode = 'en' | 'fr' | 'pt-br';
+export type RequestedLanguageCode = 'auto' | LanguageCode;
+export type CompanyType =
+  | 'startup'
+  | 'midsize'
+  | 'multinational'
+  | 'quant_ib'
+  | 'local_corporate'
+  | 'unknown';
 export type ProfilePhotoType = 'ProfilePhoto.jpg' | 'ProfilePhoto_light.jpg';
 
 export interface LatexDiagnostic {
@@ -33,9 +41,13 @@ export interface HealthResponse {
 export interface StrategyResolution {
   strategy: StrategyType;
   cultural_standard: CulturalStandard;
+  resolved_language: LanguageCode;
+  company_type: CompanyType;
+  origin_country: string;
   rationale: string;
   company_summary: string;
   sources: string[];
+  corpus_precedent: string;
 }
 
 export interface ResolveStrategyRequest {
@@ -44,13 +56,13 @@ export interface ResolveStrategyRequest {
   country: string;
   job_description?: string;
   strategy?: RequestedStrategyType;
-  language?: LanguageCode;
+  language?: RequestedLanguageCode;
 }
 
 export interface GenerateRequest {
   document_type?: DocumentType;
   document_mode?: DocumentMode;
-  language: LanguageCode;
+  language: RequestedLanguageCode;
   strategy: RequestedStrategyType;
   role?: string | null;
   company: string;
@@ -65,7 +77,7 @@ export interface BlueprintResponse {
   blueprint: string;
   resolved_role: string;
   job_description_used: string;
-  language: string;
+  language: LanguageCode;
   strategy: StrategyType;
   document_type: DocumentType;
   strategy_resolution?: StrategyResolution | null;
