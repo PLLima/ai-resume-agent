@@ -14,9 +14,13 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { StudioApiClient, studioApi } from './api/client';
 import type {
   CompileResponse,
+  DocumentMode,
+  DocumentType,
   GenerateRequest,
   HealthResponse,
   SaveDocumentResponse,
+  StrategyResolution,
+  StrategyType,
   StreamEvent,
 } from './api/types';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
@@ -29,6 +33,7 @@ import {
   LatexEditor,
 } from './components/LatexEditor';
 import { PdfPreview } from './components/PdfPreview';
+import { StrategyBanner } from './components/StrategyBanner';
 import { StudioHeader } from './components/StudioHeader';
 import { useSystemTheme } from './hooks/useSystemTheme';
 import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
@@ -36,20 +41,44 @@ import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 type WorkspaceTab = 'blueprint' | 'latex';
 type SplitMode = 'split' | 'editor' | 'preview';
 
+interface DocumentSlotState {
+  blueprint: string;
+  latexCode: string;
+  compileResult: CompileResponse | null;
+  saveResult: SaveDocumentResponse | null;
+  fixFeedback: string;
+  focusRequest: EditorFocusRequest | null;
+}
+
 interface AppProps {
   api?: StudioApiClient;
 }
 
 const INITIAL_FORM: StudioFormState = {
-  documentType: 'resume',
+  workflowMode: 'application',
+  documentMode: 'resume',
+  baselineStrategy: 'generalist_online_resume',
   language: 'en',
-  strategy: 'targeted_resume',
   role: '',
   company: '',
   country: '',
-  profilePhoto: '',
   jobDescription: '',
 };
+
+function createEmptyDocSlot(): DocumentSlotState {
+  return {
+    blueprint: '',
+    latexCode: '',
+    compileResult: null,
+    saveResult: null,
+    fixFeedback: '',
+    focusRequest: null,
+  };
+}
+
+function getDocumentLabel(docType: DocumentType): string {
+  return docType === 'resume' ? 'Resume' : 'Cover Letter';
+}
 
 export function App({ api = studioApi }: AppProps) {
   const isDark = useSystemTheme();
@@ -58,6 +87,7 @@ export function App({ api = studioApi }: AppProps) {
   const [checkingHealth, setCheckingHealth] = useState(false);
 
   const [form, setForm] = useState<StudioFormState>(INITIAL_FORM);
+  const [activeDocument, setActiveDocument] = useState<DocumentType>('resume');
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('blueprint');
   const [splitMode, setSplitMode] = useState<SplitMode>('split');
   const [isBusy, setIsBusy] = useState(false);
@@ -66,14 +96,19 @@ export function App({ api = studioApi }: AppProps) {
 
   const [professionalId, setProfessionalId] = useState<string | null>(null);
   const [resolvedRole, setResolvedRole] = useState<string>('role');
-  const [blueprint, setBlueprint] = useState<string>('');
-  const [latexCode, setLatexCode] = useState<string>('');
-  const [compileResult, setCompileResult] = useState<CompileResponse | null>(null);
-  const [saveResult, setSaveResult] = useState<SaveDocumentResponse | null>(null);
-  const [fixFeedback, setFixFeedback] = useState<string>('');
-  const [focusRequest, setFocusRequest] = useState<EditorFocusRequest | null>(null);
+  const [strategyResolution, setStrategyResolution] =
+    useState<StrategyResolution | null>(null);
+  const [docs, setDocs] = useState<Record<DocumentType, DocumentSlotState>>({
+    resume: createEmptyDocSlot(),
+    cover_letter: createEmptyDocSlot(),
+  });
 
   const abortRef = useRef<AbortController | null>(null);
+  const activeDocRef = useRef<DocumentType>(activeDocument);
+
+  useEffect(() => {
+    activeDocRef.current = activeDocument;
+  }, [activeDocument]);
 
   const loadHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -83,7 +118,9 @@ export function App({ api = studioApi }: AppProps) {
       setHealthError(null);
     } catch (err) {
       setHealth(null);
-      setHealthError(err instanceof Error ? err.message : 'Unable to reach FastAPI');
+      setHealthError(
+        err instanceof Error ? err.message : 'Unable to reach FastAPI',
+      );
     } finally {
       setCheckingHealth(false);
     }
@@ -93,27 +130,83 @@ export function App({ api = studioApi }: AppProps) {
     void loadHealth();
   }, [loadHealth]);
 
-  const applyCompileOutcome = (result: CompileResponse | null) => {
-    setCompileResult(result);
-    if (result) {
-      setLatexCode(result.sanitized_latex);
-      const suggestedFix = buildDefaultFixFeedback(result);
-      if (suggestedFix) {
-        setFixFeedback(suggestedFix);
+  const updateDoc = useCallback(
+    (
+      docType: DocumentType,
+      updater: (prev: DocumentSlotState) => DocumentSlotState,
+    ) => {
+      setDocs((prev) => ({
+        ...prev,
+        [docType]: updater(prev[docType]),
+      }));
+    },
+    [],
+  );
+
+  const handleFormChange = (patch: Partial<StudioFormState>) => {
+    setForm((prev) => {
+      const next = { ...prev, ...patch };
+      if (next.workflowMode === 'baseline') {
+        next.documentMode = 'resume';
       }
+      return next;
+    });
+    if (patch.workflowMode === 'baseline' || patch.documentMode === 'resume') {
+      setActiveDocument('resume');
+    } else if (patch.documentMode === 'cover_letter') {
+      setActiveDocument('cover_letter');
     }
   };
 
-  const buildGenerateRequest = (): GenerateRequest => ({
-    document_type: form.documentType,
-    language: form.language,
-    strategy: form.strategy,
-    role: form.role.trim() || null,
-    company: form.company.trim() || 'unknown-company',
-    country: form.country.trim() || 'unknown-country',
-    profile_photo: form.profilePhoto || null,
-    job_description: form.jobDescription,
-  });
+  const getEffectiveStrategy = (): StrategyType => {
+    if (form.workflowMode === 'baseline') {
+      return form.baselineStrategy;
+    }
+    return strategyResolution?.strategy ?? 'targeted_resume';
+  };
+
+  const applyCompileOutcome = useCallback(
+    (docType: DocumentType, result: CompileResponse | null) => {
+      updateDoc(docType, (prev) => {
+        if (!result) {
+          return { ...prev, compileResult: null };
+        }
+        const suggestedFix = buildDefaultFixFeedback(result);
+        return {
+          ...prev,
+          compileResult: result,
+          latexCode: result.sanitized_latex,
+          fixFeedback: suggestedFix || prev.fixFeedback,
+        };
+      });
+    },
+    [updateDoc],
+  );
+
+  const buildGenerateRequest = (
+    overrideMode?: DocumentMode,
+    overrideStrategy?: StrategyType | 'auto',
+  ): GenerateRequest => {
+    const mode: DocumentMode =
+      overrideMode ??
+      (form.workflowMode === 'baseline' ? 'resume' : form.documentMode);
+    const primaryType: DocumentType =
+      mode === 'cover_letter' ? 'cover_letter' : 'resume';
+    const requestedStrategy =
+      overrideStrategy ??
+      (form.workflowMode === 'baseline' ? form.baselineStrategy : 'auto');
+
+    return {
+      document_type: primaryType,
+      document_mode: mode,
+      language: form.language,
+      strategy: requestedStrategy,
+      role: form.role.trim() || null,
+      company: form.company.trim() || 'unknown-company',
+      country: form.country.trim() || 'unknown-country',
+      job_description: form.jobDescription,
+    };
+  };
 
   const startOperation = (): AbortController => {
     abortRef.current?.abort();
@@ -121,7 +214,6 @@ export function App({ api = studioApi }: AppProps) {
     abortRef.current = controller;
     setIsBusy(true);
     setErrorBanner(null);
-    setSaveResult(null);
     return controller;
   };
 
@@ -134,23 +226,53 @@ export function App({ api = studioApi }: AppProps) {
 
   const handleStreamEvent = (evt: StreamEvent) => {
     if (evt.event === 'status') {
+      if (evt.data.document_type) {
+        setActiveDocument(evt.data.document_type);
+      }
       setStatusMessage(evt.data.message);
+    } else if (evt.event === 'strategy') {
+      setStrategyResolution(evt.data);
     } else if (evt.event === 'blueprint') {
+      const targetDoc = evt.data.document_type;
       setProfessionalId(evt.data.professional_id);
       setResolvedRole(evt.data.resolved_role);
-      setBlueprint(evt.data.blueprint);
+      if (evt.data.strategy_resolution) {
+        setStrategyResolution(evt.data.strategy_resolution);
+      }
+      setActiveDocument(targetDoc);
+      updateDoc(targetDoc, (prev) => ({
+        ...prev,
+        blueprint: evt.data.blueprint,
+        saveResult: null,
+      }));
     } else if (evt.event === 'latex') {
-      setLatexCode(evt.data.latex_code);
+      const targetDoc = evt.data.document_type ?? activeDocRef.current;
+      setActiveDocument(targetDoc);
+      updateDoc(targetDoc, (prev) => ({
+        ...prev,
+        latexCode: evt.data.latex_code,
+      }));
       setActiveTab('latex');
     } else if (evt.event === 'compiled') {
-      applyCompileOutcome(evt.data);
+      const targetDoc = evt.data.document_type ?? activeDocRef.current;
+      setActiveDocument(targetDoc);
+      applyCompileOutcome(targetDoc, evt.data);
       setActiveTab('latex');
     } else if (evt.event === 'done') {
-      setStatusMessage(
-        evt.data.success
-          ? 'Pipeline completed and compiled to PDF.'
-          : 'Pipeline completed with LaTeX compilation errors.',
-      );
+      const generatedBoth = (evt.data.document_types?.length ?? 0) > 1;
+      if (evt.data.success) {
+        setStatusMessage(
+          generatedBoth
+            ? 'Resume and Cover Letter compiled to PDF.'
+            : 'Pipeline completed and compiled to PDF.',
+        );
+      } else {
+        setStatusMessage(
+          generatedBoth
+            ? 'Finished with LaTeX compilation errors on one or more documents.'
+            : 'Pipeline completed with LaTeX compilation errors.',
+        );
+      }
     } else if (evt.event === 'error') {
       setErrorBanner(evt.data.message);
     }
@@ -158,13 +280,21 @@ export function App({ api = studioApi }: AppProps) {
 
   const handleRunFullPipeline = async () => {
     const controller = startOperation();
-    setStatusMessage('Starting full two-stage pipeline...');
+    const request = buildGenerateRequest();
+    const targets: DocumentType[] =
+      request.document_mode === 'both'
+        ? ['resume', 'cover_letter']
+        : [request.document_type ?? 'resume'];
+
+    setActiveDocument(targets[0]);
+    setStrategyResolution(null);
+    for (const target of targets) {
+      updateDoc(target, (prev) => ({ ...prev, saveResult: null }));
+    }
+    setStatusMessage('Researching company and starting pipeline...');
+
     try {
-      await api.streamPipeline(
-        buildGenerateRequest(),
-        handleStreamEvent,
-        controller.signal,
-      );
+      await api.streamPipeline(request, handleStreamEvent, controller.signal);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(err instanceof Error ? err.message : 'Pipeline failed.');
@@ -176,54 +306,124 @@ export function App({ api = studioApi }: AppProps) {
 
   const handleDraftBlueprint = async () => {
     const controller = startOperation();
-    setStatusMessage('Running Stage 1 (Reasoner with thinking ON)...');
     setActiveTab('blueprint');
+    const isBoth =
+      form.workflowMode === 'application' && form.documentMode === 'both';
+
     try {
-      const res = await api.generateBlueprint(
-        buildGenerateRequest(),
-        controller.signal,
-      );
-      setProfessionalId(res.professional_id);
-      setResolvedRole(res.resolved_role);
-      setBlueprint(res.blueprint);
-      setStatusMessage('Stage 1 blueprint ready. Review or edit, then run Stage 2.');
+      if (isBoth) {
+        setActiveDocument('resume');
+        setStatusMessage('Drafting Stage 1 blueprint for Resume...');
+        const resumeRes = await api.generateBlueprint(
+          buildGenerateRequest('resume'),
+          controller.signal,
+        );
+        setProfessionalId(resumeRes.professional_id);
+        setResolvedRole(resumeRes.resolved_role);
+        if (resumeRes.strategy_resolution) {
+          setStrategyResolution(resumeRes.strategy_resolution);
+        }
+        updateDoc('resume', (prev) => ({
+          ...prev,
+          blueprint: resumeRes.blueprint,
+          saveResult: null,
+        }));
+
+        setActiveDocument('cover_letter');
+        setStatusMessage('Drafting aligned Stage 1 blueprint for Cover Letter...');
+        const clReq = buildGenerateRequest('cover_letter', resumeRes.strategy);
+        clReq.job_description = [
+          form.jobDescription.trim(),
+          `Aligned Resume Blueprint:\n${resumeRes.blueprint}`,
+        ]
+          .filter(Boolean)
+          .join('\n\n');
+        const clRes = await api.generateBlueprint(clReq, controller.signal);
+        updateDoc('cover_letter', (prev) => ({
+          ...prev,
+          blueprint: clRes.blueprint,
+          saveResult: null,
+        }));
+        setStatusMessage(
+          'Resume and Cover Letter blueprints ready. Review or switch tabs, then generate LaTeX.',
+        );
+      } else {
+        const targetDoc: DocumentType =
+          form.workflowMode === 'baseline' || form.documentMode === 'resume'
+            ? 'resume'
+            : 'cover_letter';
+        setActiveDocument(targetDoc);
+        setStatusMessage(
+          `Running Stage 1 (Reasoner) for ${getDocumentLabel(targetDoc)}...`,
+        );
+        const res = await api.generateBlueprint(
+          buildGenerateRequest(targetDoc),
+          controller.signal,
+        );
+        setProfessionalId(res.professional_id);
+        setResolvedRole(res.resolved_role);
+        if (res.strategy_resolution) {
+          setStrategyResolution(res.strategy_resolution);
+        }
+        updateDoc(targetDoc, (prev) => ({
+          ...prev,
+          blueprint: res.blueprint,
+          saveResult: null,
+        }));
+        setStatusMessage(
+          'Stage 1 blueprint ready. Review or edit, then run Stage 2.',
+        );
+      }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setErrorBanner(err instanceof Error ? err.message : 'Blueprint draft failed.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'Blueprint draft failed.',
+        );
       }
     } finally {
       setIsBusy(false);
     }
   };
 
+  const currentDoc = docs[activeDocument];
+  const effectiveStrategy = getEffectiveStrategy();
+
   const handleGenerateLatexFromBlueprint = async () => {
-    if (!blueprint.trim()) {
+    if (!currentDoc.blueprint.trim()) {
       return;
     }
+    const targetDoc = activeDocument;
     const controller = startOperation();
-    setStatusMessage('Running Stage 2 (Coder) and compiling PDF...');
+    setStatusMessage(
+      `Running Stage 2 (Coder) for ${getDocumentLabel(targetDoc)}...`,
+    );
     setActiveTab('latex');
     try {
       const res = await api.generateLatex(
         {
-          blueprint,
-          document_type: form.documentType,
+          blueprint: currentDoc.blueprint,
+          document_type: targetDoc,
           language: form.language,
-          strategy: form.strategy,
+          strategy: effectiveStrategy,
           role: form.role.trim() || resolvedRole,
           company: form.company.trim() || 'unknown-company',
           country: form.country.trim() || 'unknown-country',
-          profile_photo: form.profilePhoto || null,
           compile_pdf: true,
         },
         controller.signal,
       );
-      setLatexCode(res.latex_code);
-      applyCompileOutcome(res.compile_result);
-      setStatusMessage('LaTeX generated and compiled.');
+      updateDoc(targetDoc, (prev) => ({
+        ...prev,
+        latexCode: res.latex_code,
+        saveResult: null,
+      }));
+      applyCompileOutcome(targetDoc, res.compile_result);
+      setStatusMessage(`${getDocumentLabel(targetDoc)} LaTeX compiled.`);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setErrorBanner(err instanceof Error ? err.message : 'LaTeX generation failed.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'LaTeX generation failed.',
+        );
       }
     } finally {
       setIsBusy(false);
@@ -231,33 +431,38 @@ export function App({ api = studioApi }: AppProps) {
   };
 
   const handleCompile = async () => {
-    if (!latexCode.trim()) {
+    if (!currentDoc.latexCode.trim()) {
       return;
     }
+    const targetDoc = activeDocument;
     const controller = startOperation();
-    setStatusMessage('Compiling LaTeX with local pdflatex...');
+    setStatusMessage(
+      `Compiling ${getDocumentLabel(targetDoc)} LaTeX with pdflatex...`,
+    );
     try {
       const res = await api.compileLatex(
         {
-          latex_code: latexCode,
-          document_type: form.documentType,
+          latex_code: currentDoc.latexCode,
+          document_type: targetDoc,
           language: form.language,
-          strategy: form.strategy,
+          strategy: effectiveStrategy,
           role: form.role.trim() || resolvedRole,
           company: form.company.trim() || 'unknown-company',
           country: form.country.trim() || 'unknown-country',
         },
         controller.signal,
       );
-      applyCompileOutcome(res);
+      applyCompileOutcome(targetDoc, res);
       setStatusMessage(
         res.success
-          ? `Compiled (${res.page_count ?? '?'} page${res.page_count === 1 ? '' : 's'}).`
+          ? `${getDocumentLabel(targetDoc)} compiled (${res.page_count ?? '?'} page${res.page_count === 1 ? '' : 's'}).`
           : `Compilation reported ${res.diagnostics.length} error(s).`,
       );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setErrorBanner(err instanceof Error ? err.message : 'Compilation failed.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'Compilation failed.',
+        );
       }
     } finally {
       setIsBusy(false);
@@ -265,73 +470,92 @@ export function App({ api = studioApi }: AppProps) {
   };
 
   const handleFixWithAi = async () => {
-    if (!latexCode.trim() || !fixFeedback.trim()) {
+    if (!currentDoc.latexCode.trim() || !currentDoc.fixFeedback.trim()) {
       return;
     }
+    const targetDoc = activeDocument;
     const controller = startOperation();
-    setStatusMessage('Repairing LaTeX with Coder and recompiling...');
+    setStatusMessage(
+      `Repairing ${getDocumentLabel(targetDoc)} LaTeX with Coder...`,
+    );
     try {
       const res = await api.fixLatex(
         {
-          latex_code: latexCode,
-          error_feedback: fixFeedback,
-          document_type: form.documentType,
+          latex_code: currentDoc.latexCode,
+          error_feedback: currentDoc.fixFeedback,
+          document_type: targetDoc,
           language: form.language,
-          strategy: form.strategy,
+          strategy: effectiveStrategy,
           role: form.role.trim() || resolvedRole,
           company: form.company.trim() || 'unknown-company',
           country: form.country.trim() || 'unknown-country',
-          profile_photo: form.profilePhoto || null,
-          page_count: compileResult?.page_count ?? null,
+          page_count: currentDoc.compileResult?.page_count ?? null,
           compile_pdf: true,
         },
         controller.signal,
       );
-      setLatexCode(res.latex_code);
-      applyCompileOutcome(res.compile_result);
+      updateDoc(targetDoc, (prev) => ({ ...prev, latexCode: res.latex_code }));
+      applyCompileOutcome(targetDoc, res.compile_result);
       if (res.compile_result?.success && !res.compile_result.page_overflow) {
-        setFixFeedback('');
+        updateDoc(targetDoc, (prev) => ({ ...prev, fixFeedback: '' }));
       }
       setStatusMessage(
         res.compile_result?.success
-          ? 'LaTeX repaired and recompiled.'
+          ? `${getDocumentLabel(targetDoc)} repaired and recompiled.`
           : 'Repair finished, but compilation still reported errors.',
       );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
-        setErrorBanner(err instanceof Error ? err.message : 'AI repair failed.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'AI repair failed.',
+        );
       }
     } finally {
       setIsBusy(false);
     }
   };
 
-  const handleSave = async () => {
-    if (!compileResult?.artifact_id || !latexCode.trim()) {
+  const persistSingleDocument = async (
+    targetDoc: DocumentType,
+    signal: AbortSignal,
+  ): Promise<SaveDocumentResponse | null> => {
+    const slot = docs[targetDoc];
+    if (!slot.compileResult?.artifact_id || !slot.latexCode.trim()) {
+      return null;
+    }
+    const res = await api.saveDocument(
+      {
+        professional_id: professionalId,
+        document_type: targetDoc,
+        language: form.language,
+        strategy: effectiveStrategy,
+        role: form.role.trim() || resolvedRole,
+        company: form.company.trim() || 'unknown-company',
+        country: form.country.trim() || 'unknown-country',
+        blueprint: slot.blueprint,
+        latex_code: slot.latexCode,
+        artifact_id: slot.compileResult.artifact_id,
+        upload_to_cloudinary: true,
+        trigger_portfolio_deploy: true,
+      },
+      signal,
+    );
+    updateDoc(targetDoc, (prev) => ({ ...prev, saveResult: res }));
+    return res;
+  };
+
+  const handleSaveActive = async () => {
+    if (!currentDoc.compileResult?.artifact_id || !currentDoc.latexCode.trim()) {
       return;
     }
+    const targetDoc = activeDocument;
     const controller = startOperation();
-    setStatusMessage('Publishing PDF to Cloudinary and MongoDB...');
+    setStatusMessage(
+      `Publishing ${getDocumentLabel(targetDoc)} to Cloudinary and MongoDB...`,
+    );
     try {
-      const res = await api.saveDocument(
-        {
-          professional_id: professionalId,
-          document_type: form.documentType,
-          language: form.language,
-          strategy: form.strategy,
-          role: form.role.trim() || resolvedRole,
-          company: form.company.trim() || 'unknown-company',
-          country: form.country.trim() || 'unknown-country',
-          blueprint,
-          latex_code: latexCode,
-          artifact_id: compileResult.artifact_id,
-          upload_to_cloudinary: true,
-          trigger_portfolio_deploy: true,
-        },
-        controller.signal,
-      );
-      setSaveResult(res);
-      setStatusMessage('Document saved.');
+      await persistSingleDocument(targetDoc, controller.signal);
+      setStatusMessage(`${getDocumentLabel(targetDoc)} saved.`);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
@@ -341,11 +565,45 @@ export function App({ api = studioApi }: AppProps) {
     }
   };
 
-  const pdfPreviewUrl = compileResult?.artifact_id
-    ? api.getArtifactPdfUrl(compileResult.artifact_id)
+  const handleSaveBoth = async () => {
+    const controller = startOperation();
+    setStatusMessage(
+      'Publishing Resume and Cover Letter to Cloudinary and MongoDB...',
+    );
+    try {
+      await persistSingleDocument('resume', controller.signal);
+      await persistSingleDocument('cover_letter', controller.signal);
+      setStatusMessage('Resume and Cover Letter saved.');
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const pdfPreviewUrl = currentDoc.compileResult?.artifact_id
+    ? api.getArtifactPdfUrl(currentDoc.compileResult.artifact_id)
     : null;
   const isSinglePageStrategy =
-    form.documentType === 'cover_letter' || form.strategy !== 'master_cv';
+    activeDocument === 'cover_letter' || effectiveStrategy !== 'master_cv';
+
+  const hasResumeContent = Boolean(
+    docs.resume.blueprint || docs.resume.latexCode || docs.resume.compileResult,
+  );
+  const hasCoverLetterContent = Boolean(
+    docs.cover_letter.blueprint ||
+      docs.cover_letter.latexCode ||
+      docs.cover_letter.compileResult,
+  );
+  const showDocumentSwitcher =
+    (form.workflowMode === 'application' && form.documentMode === 'both') ||
+    (hasResumeContent && hasCoverLetterContent);
+  const canSaveBoth = Boolean(
+    docs.resume.compileResult?.artifact_id &&
+      docs.cover_letter.compileResult?.artifact_id,
+  );
 
   return (
     <div className="flex h-screen flex-col bg-surface-base text-text-primary">
@@ -360,7 +618,7 @@ export function App({ api = studioApi }: AppProps) {
         <JobConfigSidebar
           form={form}
           isBusy={isBusy}
-          onChange={(patch) => setForm((prev) => ({ ...prev, ...patch }))}
+          onChange={handleFormChange}
           onRunFullPipeline={() => void handleRunFullPipeline()}
           onDraftBlueprint={() => void handleDraftBlueprint()}
           onCancel={handleCancel}
@@ -368,31 +626,82 @@ export function App({ api = studioApi }: AppProps) {
 
         <main className="flex min-h-0 flex-1 flex-col overflow-hidden">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-4 py-2">
-            <div className="flex items-center gap-1 rounded-lg bg-surface-elevated p-1">
-              <button
-                type="button"
-                onClick={() => setActiveTab('blueprint')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === 'blueprint'
-                    ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                <FileText className="h-3.5 w-3.5" />
-                1. Reasoner Blueprint
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveTab('latex')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
-                  activeTab === 'latex'
-                    ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
-                    : 'text-text-muted hover:text-text-primary'
-                }`}
-              >
-                <Code2 className="h-3.5 w-3.5" />
-                2. LaTeX &amp; Preview
-              </button>
+            <div className="flex flex-wrap items-center gap-2">
+              {showDocumentSwitcher && (
+                <div
+                  role="tablist"
+                  aria-label="Active document workspace"
+                  className="flex items-center gap-1 rounded-lg bg-surface-elevated p-1"
+                >
+                  {(['resume', 'cover_letter'] as const).map((docType) => {
+                    const slot = docs[docType];
+                    const comp = slot.compileResult;
+                    const badge = comp
+                      ? comp.success
+                        ? comp.page_overflow
+                          ? `${comp.page_count ?? '?'}p!`
+                          : `${comp.page_count ?? '?'}p`
+                        : 'Err'
+                      : null;
+                    return (
+                      <button
+                        key={docType}
+                        type="button"
+                        role="tab"
+                        aria-selected={activeDocument === docType}
+                        onClick={() => setActiveDocument(docType)}
+                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                          activeDocument === docType
+                            ? 'bg-accent text-white shadow-sm'
+                            : 'text-text-secondary hover:text-text-primary'
+                        }`}
+                      >
+                        {getDocumentLabel(docType)}
+                        {badge && (
+                          <span
+                            className={`rounded px-1.5 py-0.2 text-[10px] font-bold ${
+                              activeDocument === docType
+                                ? 'bg-white/20 text-white'
+                                : comp?.success && !comp.page_overflow
+                                  ? 'bg-emerald-500/15 text-emerald-500'
+                                  : 'bg-amber-500/20 text-amber-500'
+                            }`}
+                          >
+                            {badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
+              <div className="flex items-center gap-1 rounded-lg bg-surface-elevated p-1">
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('blueprint')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeTab === 'blueprint'
+                      ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
+                      : 'text-text-muted hover:text-text-primary'
+                  }`}
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  1. Reasoner Blueprint
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('latex')}
+                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                    activeTab === 'latex'
+                      ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
+                      : 'text-text-muted hover:text-text-primary'
+                  }`}
+                >
+                  <Code2 className="h-3.5 w-3.5" />
+                  2. LaTeX &amp; Preview
+                </button>
+              </div>
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
@@ -401,7 +710,9 @@ export function App({ api = studioApi }: AppProps) {
                   role="status"
                   className="inline-flex items-center gap-1.5 text-xs text-text-secondary"
                 >
-                  {isBusy && <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />}
+                  {isBusy && (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
+                  )}
                   {statusMessage}
                 </span>
               )}
@@ -438,17 +749,30 @@ export function App({ api = studioApi }: AppProps) {
 
                   <button
                     type="button"
-                    disabled={isBusy || !latexCode.trim()}
+                    disabled={isBusy || !currentDoc.latexCode.trim()}
                     onClick={() => void handleCompile()}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:opacity-40"
                   >
                     <Hammer className="h-3.5 w-3.5" />
                     Recompile
                   </button>
+
+                  {canSaveBoth && (
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void handleSaveBoth()}
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/20 disabled:opacity-40"
+                    >
+                      <Save className="h-3.5 w-3.5" />
+                      Save Both
+                    </button>
+                  )}
+
                   <button
                     type="button"
-                    disabled={isBusy || !compileResult?.artifact_id}
-                    onClick={() => void handleSave()}
+                    disabled={isBusy || !currentDoc.compileResult?.artifact_id}
+                    onClick={() => void handleSaveActive()}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
                   >
                     <Save className="h-3.5 w-3.5" />
@@ -458,6 +782,10 @@ export function App({ api = studioApi }: AppProps) {
               )}
             </div>
           </div>
+
+          {strategyResolution && (
+            <StrategyBanner resolution={strategyResolution} />
+          )}
 
           {errorBanner && (
             <div
@@ -469,24 +797,27 @@ export function App({ api = studioApi }: AppProps) {
             </div>
           )}
 
-          {saveResult && (
+          {currentDoc.saveResult && (
             <div
               role="status"
-              className="flex flex-wrap items-center gap-3 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-400"
+              className="flex flex-wrap items-center gap-3 border-b border-emerald-500/30 bg-emerald-500/10 px-4 py-2 text-xs text-emerald-500 dark:text-emerald-400"
             >
               <CheckCircle2 className="h-4 w-4 shrink-0" />
-              <span>Saved to MongoDB ({saveResult.record_id})</span>
-              {saveResult.uploaded_to_cloudinary && (
+              <span>
+                {getDocumentLabel(activeDocument)} saved to MongoDB (
+                {currentDoc.saveResult.record_id})
+              </span>
+              {currentDoc.saveResult.uploaded_to_cloudinary && (
                 <a
-                  href={saveResult.pdf_url}
+                  href={currentDoc.saveResult.pdf_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="underline hover:text-emerald-300"
+                  className="underline hover:opacity-80"
                 >
                   Open Cloudinary PDF
                 </a>
               )}
-              {saveResult.portfolio_deploy_triggered && (
+              {currentDoc.saveResult.portfolio_deploy_triggered && (
                 <span className="rounded-full bg-emerald-500/20 px-2 py-0.5 text-[11px] font-semibold">
                   pllima.com deploy triggered
                 </span>
@@ -499,16 +830,16 @@ export function App({ api = studioApi }: AppProps) {
               <div className="flex items-center justify-between">
                 <div>
                   <h2 className="text-sm font-semibold text-text-primary">
-                    Stage 1 Tagged Blueprint
+                    Stage 1 Tagged Blueprint ({getDocumentLabel(activeDocument)})
                   </h2>
                   <p className="text-xs text-text-muted">
-                    Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]` selections before
-                    generating LaTeX.
+                    Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]`
+                    selections before generating LaTeX.
                   </p>
                 </div>
                 <button
                   type="button"
-                  disabled={isBusy || !blueprint.trim()}
+                  disabled={isBusy || !currentDoc.blueprint.trim()}
                   onClick={() => void handleGenerateLatexFromBlueprint()}
                   className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
                 >
@@ -519,8 +850,13 @@ export function App({ api = studioApi }: AppProps) {
 
               <textarea
                 aria-label="Reasoner blueprint editor"
-                value={blueprint}
-                onChange={(e) => setBlueprint(e.target.value)}
+                value={currentDoc.blueprint}
+                onChange={(e) =>
+                  updateDoc(activeDocument, (prev) => ({
+                    ...prev,
+                    blueprint: e.target.value,
+                  }))
+                }
                 placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
                 className="min-h-[360px] flex-1 resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               />
@@ -529,14 +865,17 @@ export function App({ api = studioApi }: AppProps) {
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <div
                 className={`grid min-h-0 flex-1 gap-3 overflow-hidden p-3 ${
-                  splitMode === 'split' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
+                  splitMode === 'split'
+                    ? 'grid-cols-1 xl:grid-cols-2'
+                    : 'grid-cols-1'
                 }`}
               >
                 {splitMode !== 'preview' && (
                   <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-panel">
                     <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
                       <span className="text-xs font-semibold text-text-primary">
-                        LaTeX Source (CodeMirror 6)
+                        {getDocumentLabel(activeDocument)} LaTeX Source
+                        (CodeMirror 6)
                       </span>
                       <span className="text-[11px] text-text-muted">
                         Ctrl+Enter to recompile
@@ -544,12 +883,17 @@ export function App({ api = studioApi }: AppProps) {
                     </div>
                     <div className="min-h-0 flex-1">
                       <LatexEditor
-                        value={latexCode}
-                        onChange={setLatexCode}
-                        diagnostics={compileResult?.diagnostics ?? []}
+                        value={currentDoc.latexCode}
+                        onChange={(value) =>
+                          updateDoc(activeDocument, (prev) => ({
+                            ...prev,
+                            latexCode: value,
+                          }))
+                        }
+                        diagnostics={currentDoc.compileResult?.diagnostics ?? []}
                         isDark={isDark}
                         readOnly={isBusy}
-                        focusRequest={focusRequest}
+                        focusRequest={currentDoc.focusRequest}
                         onCompileShortcut={() => void handleCompile()}
                       />
                     </div>
@@ -559,24 +903,41 @@ export function App({ api = studioApi }: AppProps) {
                 {splitMode !== 'editor' && (
                   <PdfPreview
                     pdfUrl={pdfPreviewUrl}
-                    pageCount={compileResult?.page_count ?? null}
-                    pageOverflow={Boolean(compileResult?.page_overflow)}
+                    pageCount={currentDoc.compileResult?.page_count ?? null}
+                    pageOverflow={Boolean(
+                      currentDoc.compileResult?.page_overflow,
+                    )}
                     isSinglePageStrategy={isSinglePageStrategy}
-                    compileSuccess={compileResult ? compileResult.success : null}
+                    compileSuccess={
+                      currentDoc.compileResult
+                        ? currentDoc.compileResult.success
+                        : null
+                    }
                   />
                 )}
               </div>
 
               <DiagnosticsDrawer
-                compileResult={compileResult}
-                fixFeedback={fixFeedback}
-                onChangeFixFeedback={setFixFeedback}
+                compileResult={currentDoc.compileResult}
+                fixFeedback={currentDoc.fixFeedback}
+                onChangeFixFeedback={(value) =>
+                  updateDoc(activeDocument, (prev) => ({
+                    ...prev,
+                    fixFeedback: value,
+                  }))
+                }
                 onRunFix={() => void handleFixWithAi()}
                 onJumpToLine={(line) =>
-                  setFocusRequest((prev) => ({ line, seq: (prev?.seq ?? 0) + 1 }))
+                  updateDoc(activeDocument, (prev) => ({
+                    ...prev,
+                    focusRequest: {
+                      line,
+                      seq: (prev.focusRequest?.seq ?? 0) + 1,
+                    },
+                  }))
                 }
                 isBusy={isBusy}
-                hasLatex={Boolean(latexCode.trim())}
+                hasLatex={Boolean(currentDoc.latexCode.trim())}
               />
             </div>
           )}

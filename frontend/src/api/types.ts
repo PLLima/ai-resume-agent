@@ -1,4 +1,5 @@
 export type DocumentType = 'resume' | 'cover_letter';
+export type DocumentMode = 'resume' | 'cover_letter' | 'both';
 
 export type StrategyType =
   | 'targeted_resume'
@@ -6,8 +7,9 @@ export type StrategyType =
   | 'master_cv'
   | 'generalist_online_resume';
 
+export type RequestedStrategyType = 'auto' | StrategyType;
+export type CulturalStandard = 'anglo_saxon' | 'continental';
 export type LanguageCode = 'en' | 'fr' | 'pt-br';
-
 export type ProfilePhotoType = 'ProfilePhoto.jpg' | 'ProfilePhoto_light.jpg';
 
 export interface LatexDiagnostic {
@@ -28,10 +30,28 @@ export interface HealthResponse {
   github_deploy_configured: boolean;
 }
 
-export interface GenerateRequest {
-  document_type: DocumentType;
-  language: LanguageCode;
+export interface StrategyResolution {
   strategy: StrategyType;
+  cultural_standard: CulturalStandard;
+  rationale: string;
+  company_summary: string;
+  sources: string[];
+}
+
+export interface ResolveStrategyRequest {
+  company: string;
+  role: string;
+  country: string;
+  job_description?: string;
+  strategy?: RequestedStrategyType;
+  language?: LanguageCode;
+}
+
+export interface GenerateRequest {
+  document_type?: DocumentType;
+  document_mode?: DocumentMode;
+  language: LanguageCode;
+  strategy: RequestedStrategyType;
   role?: string | null;
   company: string;
   country: string;
@@ -48,6 +68,7 @@ export interface BlueprintResponse {
   language: string;
   strategy: StrategyType;
   document_type: DocumentType;
+  strategy_resolution?: StrategyResolution | null;
 }
 
 export interface CompileLatexRequest {
@@ -126,14 +147,20 @@ export interface SaveDocumentResponse {
 }
 
 export interface PipelineStatusEvent {
-  stage: 'reasoner' | 'coder' | 'compiler' | string;
+  stage: 'strategy' | 'reasoner' | 'coder' | 'compiler' | string;
   message: string;
+  document_type?: DocumentType;
+}
+
+export interface StreamCompiledPayload extends CompileResponse {
+  document_type?: DocumentType;
 }
 
 export type StreamEvent =
   | { event: 'status'; data: PipelineStatusEvent }
+  | { event: 'strategy'; data: StrategyResolution }
   | { event: 'blueprint'; data: BlueprintResponse }
-  | { event: 'latex'; data: { latex_code: string } }
-  | { event: 'compiled'; data: CompileResponse }
-  | { event: 'done'; data: { success: boolean } }
+  | { event: 'latex'; data: { document_type?: DocumentType; latex_code: string } }
+  | { event: 'compiled'; data: StreamCompiledPayload }
+  | { event: 'done'; data: { success: boolean; document_types?: DocumentType[] } }
   | { event: 'error'; data: { message: string } };

@@ -7,8 +7,10 @@ import type {
   GenerateRequest,
   HealthResponse,
   LatexGenerationResponse,
+  ResolveStrategyRequest,
   SaveDocumentRequest,
   SaveDocumentResponse,
+  StrategyResolution,
   StreamEvent,
 } from './types';
 
@@ -102,6 +104,19 @@ export class StudioApiClient {
       signal,
     });
     return parseJsonResponse<HealthResponse>(response);
+  }
+
+  public async resolveStrategy(
+    payload: ResolveStrategyRequest,
+    signal?: AbortSignal,
+  ): Promise<StrategyResolution> {
+    const response = await fetch(`${this.baseUrl}/api/strategy/resolve`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<StrategyResolution>(response);
   }
 
   public async generateBlueprint(

@@ -5,19 +5,32 @@ import type { StreamEvent } from './types';
 describe('extractSseFrames', () => {
   it('parses complete multi-event SSE chunks and keeps trailing partial frames', () => {
     const chunk1 =
-      'event: status\ndata: {"stage":"reasoner","message":"Starting..."}\n\n' +
-      'event: latex\ndata: {"latex_code":"\\\\documentclass{art';
+      'event: status\ndata: {"stage":"reasoner","document_type":"resume","message":"Starting..."}\n\n' +
+      'event: latex\ndata: {"document_type":"resume","latex_code":"\\\\documentclass{art';
 
     const first = extractSseFrames(chunk1);
     expect(first.events).toEqual([
-      { event: 'status', data: { stage: 'reasoner', message: 'Starting...' } },
+      {
+        event: 'status',
+        data: {
+          stage: 'reasoner',
+          document_type: 'resume',
+          message: 'Starting...',
+        },
+      },
     ]);
     expect(first.remainder).toContain('event: latex');
 
     const chunk2 = `${first.remainder}icle}"}\n\n`;
     const second = extractSseFrames(chunk2);
     expect(second.events).toEqual([
-      { event: 'latex', data: { latex_code: '\\documentclass{article}' } },
+      {
+        event: 'latex',
+        data: {
+          document_type: 'resume',
+          latex_code: '\\documentclass{article}',
+        },
+      },
     ]);
     expect(second.remainder).toBe('');
   });
@@ -41,8 +54,9 @@ describe('StudioApiClient', () => {
     await expect(
       client.generateBlueprint({
         document_type: 'resume',
+        document_mode: 'resume',
         language: 'en',
-        strategy: 'targeted_resume',
+        strategy: 'auto',
         company: 'acme',
         country: 'france',
         job_description: 'Embedded role',
@@ -56,17 +70,50 @@ describe('StudioApiClient', () => {
     vi.unstubAllGlobals();
   });
 
-  it('streams SSE events incrementally through streamPipeline', async () => {
+  it('calls POST /api/strategy/resolve and parses strategy resolution response', async () => {
+    const mockResolution = {
+      strategy: 'targeted_resume',
+      cultural_standard: 'anglo_saxon',
+      rationale: 'Stripe follows the Anglo-Saxon standard.',
+      company_summary: 'Stripe is an Irish-American financial services firm.',
+      sources: ['https://en.wikipedia.org/wiki/Stripe,_Inc.'],
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(JSON.stringify(mockResolution), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    const client = new StudioApiClient('http://127.0.0.1:8000');
+    const result = await client.resolveStrategy({
+      company: 'Stripe',
+      role: 'Backend Engineer',
+      country: 'France',
+      language: 'en',
+    });
+
+    expect(result).toEqual(mockResolution);
+    vi.unstubAllGlobals();
+  });
+
+  it('streams SSE strategy and dual-document events incrementally through streamPipeline', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
           encoder.encode(
-            'event: status\ndata: {"stage":"reasoner","message":"Running"}\n\n',
+            'event: strategy\ndata: {"strategy":"targeted_resume","cultural_standard":"continental","rationale":"French firm.","company_summary":"Thales Group.","sources":[]}\n\n',
           ),
         );
         controller.enqueue(
-          encoder.encode('event: done\ndata: {"success":true}\n\n'),
+          encoder.encode(
+            'event: done\ndata: {"success":true,"document_types":["resume","cover_letter"]}\n\n',
+          ),
         );
         controller.close();
       },
@@ -87,18 +134,31 @@ describe('StudioApiClient', () => {
     await client.streamPipeline(
       {
         document_type: 'resume',
+        document_mode: 'both',
         language: 'fr',
-        strategy: 'generalist_online_resume',
-        company: 'none',
-        country: 'france',
-        job_description: 'Generalist engineer',
+        strategy: 'auto',
+        company: 'Thales',
+        country: 'France',
+        job_description: 'Embedded systems role',
       },
       (evt) => received.push(evt),
     );
 
     expect(received).toEqual([
-      { event: 'status', data: { stage: 'reasoner', message: 'Running' } },
-      { event: 'done', data: { success: true } },
+      {
+        event: 'strategy',
+        data: {
+          strategy: 'targeted_resume',
+          cultural_standard: 'continental',
+          rationale: 'French firm.',
+          company_summary: 'Thales Group.',
+          sources: [],
+        },
+      },
+      {
+        event: 'done',
+        data: { success: true, document_types: ['resume', 'cover_letter'] },
+      },
     ]);
 
     vi.unstubAllGlobals();
