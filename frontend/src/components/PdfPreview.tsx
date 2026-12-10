@@ -8,6 +8,10 @@ import {
 } from 'lucide-react';
 import * as pdfjsLib from 'pdfjs-dist';
 import { useEffect, useRef, useState } from 'react';
+import {
+  extractSafePdfLinks,
+  openViaTauriIfAvailable,
+} from '../utils/pdfLinks';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = new URL(
   'pdfjs-dist/build/pdf.worker.min.mjs',
@@ -83,6 +87,16 @@ export function PdfPreview({
               return;
             }
             const viewport = page.getViewport({ scale: zoom * 1.15 });
+            const pageWidth = Math.floor(viewport.width);
+            const pageHeight = Math.floor(viewport.height);
+
+            const pageWrapper = document.createElement('div');
+            pageWrapper.dataset.testid = 'pdf-page-container';
+            pageWrapper.className =
+              'relative mx-auto rounded-md bg-white shadow-lg ring-1 ring-black/10';
+            pageWrapper.style.width = `${pageWidth}px`;
+            pageWrapper.style.height = `${pageHeight}px`;
+
             const canvas = document.createElement('canvas');
             const ctx = canvas.getContext('2d');
             if (!ctx) {
@@ -90,15 +104,45 @@ export function PdfPreview({
             }
             canvas.width = Math.floor(viewport.width * dpr);
             canvas.height = Math.floor(viewport.height * dpr);
-            canvas.style.width = `${Math.floor(viewport.width)}px`;
-            canvas.style.height = `${Math.floor(viewport.height)}px`;
-            canvas.className =
-              'mx-auto rounded-md bg-white shadow-lg ring-1 ring-black/10';
+            canvas.style.width = `${pageWidth}px`;
+            canvas.style.height = `${pageHeight}px`;
+            canvas.className = 'block rounded-md';
             ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
             await page.render({ canvasContext: ctx, viewport, canvas }).promise;
+            pageWrapper.appendChild(canvas);
+
+            if (typeof page.getAnnotations === 'function') {
+              const annotations = await page.getAnnotations({ intent: 'display' });
+              const linkOverlays = extractSafePdfLinks(annotations, viewport);
+              for (const link of linkOverlays) {
+                const anchor = document.createElement('a');
+                anchor.dataset.testid = 'pdf-link-overlay';
+                anchor.href = link.href;
+                if (!link.href.toLowerCase().startsWith('mailto:') && !link.href.toLowerCase().startsWith('tel:')) {
+                  anchor.target = '_blank';
+                  anchor.rel = 'noopener noreferrer';
+                }
+                anchor.title = link.href;
+                anchor.setAttribute('aria-label', `Open ${link.href}`);
+                anchor.style.position = 'absolute';
+                anchor.style.left = `${link.left}px`;
+                anchor.style.top = `${link.top}px`;
+                anchor.style.width = `${link.width}px`;
+                anchor.style.height = `${link.height}px`;
+                anchor.className =
+                  'cursor-pointer rounded-[2px] transition-colors hover:bg-accent/10 hover:ring-1 hover:ring-accent/40';
+                anchor.addEventListener('click', (event) => {
+                  if (openViaTauriIfAvailable(link.href)) {
+                    event.preventDefault();
+                  }
+                });
+                pageWrapper.appendChild(anchor);
+              }
+            }
+
             if (!cancelled) {
-              container.appendChild(canvas);
+              container.appendChild(pageWrapper);
             }
           }
 
@@ -202,6 +246,11 @@ export function PdfPreview({
               rel="noreferrer"
               aria-label="Open PDF in new tab"
               title="Open PDF in new tab"
+              onClick={(event) => {
+                if (openViaTauriIfAvailable(pdfUrl)) {
+                  event.preventDefault();
+                }
+              }}
               className="ml-1 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary"
             >
               <ExternalLink className="h-3.5 w-3.5" />
