@@ -35,7 +35,7 @@ This document tracks visual, UX, prompt, LaTeX, and cost-optimization issues ide
 
 ## 3. Strategy Routing & Targeted vs. Networking Separation
 
-- **Targeted ATS Summary Leaking Networking Headline (Screenshot 11):**
+- **Targeted ATS Summary Leaking Networking Headline (Screenshot 11) — [BACKEND + PROMPTS FIXED; frontend routing follows in the UI step]:**
   - *Observed Bug:* Targeted ATS application runs occasionally prepend `SEEKING 2027 OFF-CYCLE INTERNSHIP: ... -- 5--6 MONTHS -- START: JUL/AUG 2027` at the top of `Professional Summary`, which belongs exclusively to `networking_resume`.
   - *Root Cause ([App.tsx](file:///home/pllima0909/Documents/Git/ai-resume-agent/frontend/src/App.tsx) & [company_research.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/utils/company_research.py)):* When `Networking Handout (In-Person)` is toggled `OFF`, `buildGenerateRequest()` still sends `strategy: 'auto'` rather than `'targeted_resume'`, allowing `_resolve_tier("auto", role, jd)` to flip standard job applications into `networking_resume` whenever keywords like `"career fair"` appear inside boilerplate text.
   - *Fix:* Send explicit `'targeted_resume'` when `Networking Handout` is `OFF` (reserving `'networking_resume'` strictly for explicit user selection while still auto-resolving cultural standard and language), and strictly forbid `SEEKING ...` headlines in `targeted_resume`, `generalist_online_resume`, and `master_cv`.
@@ -45,33 +45,33 @@ This document tracks visual, UX, prompt, LaTeX, and cost-optimization issues ide
 ## 4. LaTeX Generation, Sanitizer & Prompt Formatting Fixes
 
 ### Summary Section & Emphasis Rules
-- **`Summary` vs. `Professional Summary` Title (Screenshot 4):**
+- **`Summary` vs. `Professional Summary` Title (Screenshot 4) — [FIXED in `strategy_rules.py`]:**
   - `MASTER_CV_STRATEGY` Rule 2 in [strategy_rules.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/prompts/strategy_rules.py) currently specifies `Summary`, causing English Master CVs to emit `\section{Summary}` instead of `\section{Professional Summary}`. Standardize all tiers (`master_cv`, `generalist_online_resume`, `targeted_resume`, `networking_resume`) to `Professional Summary` (localized: `Profil professionnel` [FR], `Resumo Profissional` [PT-BR]).
 - **MongoDB `i18n_strings.about` Rendered Italic Instead of Bold (Screenshots 4, 7, 9) — [FIXED in `data_sanitizer.py`]:**
   - *Root Cause ([data_sanitizer.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/utils/data_sanitizer.py)):* `_PROSE_EMPHASIS_FIELDS` omitted `"about"` and `"tagline"`, leaving MongoDB's single-asterisk `*...*` bold spans inside `i18n_strings.about` unnormalized, so Stage 2 converted them into `\textit{...}` instead of `\textbf{...}`. Added `"about"` and `"tagline"` to `_PROSE_EMPHASIS_FIELDS`.
-- **Professional Summary Paragraph Indentation Tab (Screenshots 7 & 9):**
+- **Professional Summary Paragraph Indentation Tab (Screenshots 7 & 9) — [FIXED in prompts]:**
   - Add a subtle first-line indentation tab (`\hspace*{1.2em}` or `\indent`) at the start of the `Professional Summary` paragraph across `master_cv`, `generalist_online_resume`, and `targeted_resume` (leaving `networking_resume` flush-left for its bold uppercase availability headline).
-- **Remove Hallucinated `focusAreas` Blocks (Screenshot 7) — [DATA PAYLOAD FIXED in `data_sanitizer.py`]:**
-  - French and Portuguese Master CVs emitted unsolicited `Apprentissage automatique : ...` / `Áreas de Foco:` lines below the summary from MongoDB `focusAreas` (and prepended `i18n_strings.tagline`). Stripped `"focusAreas"` and `i18n_strings.tagline` completely in `compact_professional_data_for_llm()` across all strategies/document types; prompt guardrails follow in the prompt alignment step.
+- **Remove Hallucinated `focusAreas` Blocks (Screenshot 7) — [FIXED in sanitizer + prompts]:**
+  - French and Portuguese Master CVs emitted unsolicited `Apprentissage automatique : ...` / `Áreas de Foco:` lines below the summary from MongoDB `focusAreas` (and prepended `i18n_strings.tagline`). Stripped `"focusAreas"` and `i18n_strings.tagline` completely in `compact_professional_data_for_llm()` across all strategies/document types, and every resume strategy, the Coder prompt, and the Reasoner prompt now explicitly forbid focus-area lists.
 
 ### Header & Hyperlinks Across Languages and Tiers
-- **Missing `|` Separators on French Continental / Master CV Headers (Screenshot 6):**
+- **Missing `|` Separators on French Continental / Master CV Headers (Screenshot 6) — [FIXED in `coder_prompts.py`]:**
   - `master-curriculum-vitae_..._fr_resume.tex` separated header contact channels with `\quad` instead of `\quad \textbar \quad`. Enforce uniform `\quad \textbar \quad` separators on every line across all photo-bearing and photo-free headers in `en`, `fr`, and `pt-br`.
-- **Missing Topic Hyperlinks in French & Non-Master Resumes (Screenshots 7 & 9):**
+- **Missing Topic Hyperlinks in French & Non-Master Resumes (Screenshots 7 & 9) — [FIXED in sanitizer + prompts]:**
   - `fr` Master CV omitted `\href{...}{...}` links on Education institutions and Project/Achievement titles even though MongoDB URLs were present and `en`/`pt-br` included them. Ensure verified entry URLs (`institutionUrl`, `url`, `certificateUrl`) render as clickable hyperlinks across all resume tiers (`master_cv`, `generalist_online_resume`, `targeted_resume`, `networking_resume`) and all languages (`en`, `fr`, `pt-br`).
 
 ### Dates, Achievements & Line Wrapping
-- **Omit Education Start Dates on Master CV (Screenshot 5):**
+- **Omit Education Start Dates on Master CV (Screenshot 5) — [FIXED in sanitizer + prompts]:**
   - EN Master CV emitted `Sep 2025 -- Expected: Jun 2027` and `Aug 2024 -- Completed: Jun 2025`. Remove Education start dates on `master_cv` as well so every resume tier displays strictly `Expected: [Abbr. Month] [Year]` / `Completed: [Abbr. Month] [Year]` (localized in FR/PT-BR).
-- **Achievement Date Wrapping & Escaping / Link Color Bug (Screenshot 8):**
+- **Achievement Date Wrapping & Escaping / Link Color Bug (Screenshot 8) — [FIXED in prompts: `\mbox{}` dates + black `\href` titles]:**
   - *Observed Bug:* In PT-BR Master CV, wrapping the long `\textbf{\href{...}{Bolsa de Excelência BRAFITEC}}` line caused the bold title to turn crimson (`urlcolor=secondary`) and split `Set` / `2025` across lines (`Set` on the right margin of line 2, `2025` stranded on line 3).
   - *Fix:* Wrap right-aligned date tokens in `\mbox{...}` (`\hfill \textcolor{darkgray}{\mbox{Set 2025}}`) so month + year never split across lines, keep achievement styling/linking uniform and readable without mid-phrase line tears, and escape special characters consistently across `href` labels.
-- **Multi-Date Achievements Format (`YYYY \& YYYY` Only) (Screenshot 10):**
+- **Multi-Date Achievements Format (`YYYY \& YYYY` Only) (Screenshot 10) — [FIXED in sanitizer + prompts]:**
   - *Observed Bug:* Achievements spanning multiple dates (`Concurso Canguru de Matemática Brasil`) rendered `Nov 2018 -- Nov 2019` instead of `2018 \& 2019`, and PT-BR Generalist omitted `\textbar{}` and `\textit{}` on the award/eventType subtitle while placing achievements inside an `itemize` list.
   - *Fix:* Whenever an achievement has two or more dates, format strictly year-only numbers separated by `\&` (`2018 \& 2019`, `2015 \& 2016`), NEVER `--`, and enforce uniform `\par\vspace{...}\noindent\textbf{Event} \textbar{} \textit{Role/Type} \hfill \textcolor{darkgray}{\mbox{Date}}\par` formatting across all tiers.
 
 ### Bullet Symbol Audit & Resume Consistency
-- **Full Audit of Bullet Point Symbols Across Strategies & Languages:**
+- **Full Audit of Bullet Point Symbols Across Strategies & Languages — [FIXED in prompts: `\frenchbsetup{StandardItemLabels=true}` + explicit `label=\textbullet`]:**
   - *French En-Dash (`--`) Bullets:* `\usepackage[french]{babel}` automatically replaces `\labelitemi` bullets (`\bullet`) with en-dashes (`--`) unless `\frenchbsetup{StandardItemLabels=true}` is declared in the French preamble.
   - *Missing Bullets on Education/Entries (PT-BR Generalist):* PT-BR `generalist_online_resume` emitted unbulleted plain paragraphs under CentraleSupélec and UFRGS while EN used `\begin{itemize}...\item`. Enforce consistent `\textbullet` nested lists across Education, Projects, and Experience for every strategy and language (and keep `label={}` strictly for flat `Technical & Language Skills` and `Interests` lists).
 

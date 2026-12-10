@@ -531,6 +531,72 @@ class TestPromptGenerators(unittest.TestCase):
         self.assertIn("NEVER condense, truncate, or strip `**bold**` markers", reasoner_resume)
         self.assertIn("Expected: Jun 2027", reasoner_resume)
 
+    def test_backlog_formatting_rules_cover_all_resume_tiers(self) -> None:
+        """
+        Verify BACKLOG_FIXES Section 3-4 directives: Professional Summary titling and
+        indentation, SEEKING headline isolation, focusAreas ban, Education start-date
+        removal, unbreakable dates, YYYY \\& YYYY achievements, black topic hyperlinks,
+        French bullet labels, and `\\textbar` header separators.
+        """
+        master = get_strategy_rules("master_cv")
+        self.assertIn("NEVER bare `Summary`", master)
+        self.assertIn("`Resumo Profissional` [PT-BR]", master)
+        self.assertIn("NEVER include or prepend `startDate`", master)
+        self.assertIn("NEVER write `Sep 2025 -- Expected: Jun 2027`", master)
+
+        for strategy in (
+            "master_cv",
+            "generalist_online_resume",
+            "targeted_resume",
+            "networking_resume",
+        ):
+            rules = get_strategy_rules(strategy)
+            self.assertIn(r"\frenchbsetup{StandardItemLabels=true}", rules)
+            self.assertIn(r"label=\textbullet", rules)
+            self.assertIn(r"\href{https://...}{\textcolor{black}{\textbf{...}}}", rules)
+            self.assertIn(r"\mbox{", rules)
+            self.assertIn("`en`, `fr`, `pt-br`", rules)
+            self.assertIn("focusAreas", rules)
+
+        for strategy in ("master_cv", "generalist_online_resume", "targeted_resume"):
+            rules = get_strategy_rules(strategy)
+            self.assertIn(r"\noindent\hspace*{1.2em}", rules)
+            self.assertIn("NEVER prepend", rules)
+            self.assertIn("`SEEKING ...`", rules)
+
+        networking = get_strategy_rules("networking_resume")
+        self.assertIn("NO first-line indentation tab on `networking_resume`", networking)
+        self.assertIn(r"\noindent\textbf{SEEKING", networking)
+
+        for strategy in ("master_cv", "generalist_online_resume", "targeted_resume"):
+            rules = get_strategy_rules(strategy)
+            self.assertIn(r"`2018 \& 2019`", rules)
+            self.assertIn("NEVER `Nov 2018 -- Nov 2019`", rules)
+            self.assertIn("outside `itemize`", rules)
+
+        coder = get_coder_prompt(
+            filtered_content="Blueprint",
+            document_type="resume",
+            strategy="master_cv",
+            target_language="fr",
+        )
+        self.assertIn(r"\quad \textbar \quad` between every adjacent contact item", coder)
+        self.assertIn(r"\textcolor{darkgray}{\mbox{#4}}", coder)
+        self.assertIn(r"\frenchbsetup{StandardItemLabels=true}", coder)
+        self.assertIn(r"\href{https://...}{\textcolor{black}{\textbf{...}}}", coder)
+        self.assertIn("NEVER render `focusAreas` lists", coder)
+
+        reasoner = get_reasoner_prompt(
+            job_description="Generalist",
+            professional_data={"name": "Pedro"},
+            strategy="master_cv",
+            target_language="fr",
+        )
+        self.assertIn("NEVER include `startDate` on `Education` entries", reasoner)
+        self.assertIn("`institutionUrl`, `companyUrl`, `url`", reasoner)
+        self.assertIn("year-only `YYYY & YYYY`", reasoner)
+        self.assertIn("NEVER emit `focusAreas` blocks", reasoner)
+
 
 if __name__ == "__main__":
     unittest.main()
