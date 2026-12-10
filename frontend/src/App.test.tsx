@@ -23,6 +23,7 @@ function createMockApi(overrides?: Partial<HealthResponse>): StudioApiClient {
   const api = new StudioApiClient('http://127.0.0.1:8000');
   const health: HealthResponse = {
     status: 'ok',
+    probed: true,
     active_provider: 'gemini',
     gemini_configured: true,
     gemini_model: 'gemini-4-hydrogen',
@@ -37,6 +38,15 @@ function createMockApi(overrides?: Partial<HealthResponse>): StudioApiClient {
     pdflatex_available: true,
     cloudinary_configured: true,
     github_deploy_configured: true,
+    components: [
+      { id: 'mongodb', name: 'MongoDB', status: 'ok', detail: 'Connected.', required: true },
+      { id: 'gemini', name: 'Gemini API', status: 'ok', detail: 'Verified.', required: false },
+      { id: 'ollama', name: 'Ollama (Local 4B)', status: 'ok', detail: 'Running.', required: false },
+      { id: 'pdflatex', name: 'pdflatex', status: 'ok', detail: 'Found.', required: true },
+      { id: 'tesseract', name: 'Tesseract OCR', status: 'ok', detail: 'Found.', required: false },
+      { id: 'cloudinary', name: 'Cloudinary', status: 'ok', detail: 'Connected.', required: false },
+      { id: 'github_deploy', name: 'pllima.com Auto-Deploy', status: 'ok', detail: 'Verified.', required: false },
+    ],
     ...overrides,
   };
   vi.spyOn(api, 'fetchHealth').mockResolvedValue(health);
@@ -147,8 +157,13 @@ describe('App Studio Workspace', () => {
     render(<App api={api} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/gemini-4-hydrogen \(PII Shield\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/gemini-4-hydrogen \+ PII Shield/i)).toBeInTheDocument();
     });
+    // Header stays quiet when all probed components are healthy
+    expect(screen.queryByTestId('system-diagnostics-trigger')).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /Recheck backend diagnostics/i }),
+    ).not.toBeInTheDocument();
 
     const generateBtn = screen.getByRole('button', { name: /^Generate Resume$/i });
     const stage1Btn = screen.getByRole('button', {
@@ -387,6 +402,21 @@ describe('App Studio Workspace', () => {
               language: lang,
               strategy: 'generalist_online_resume',
               document_type: 'resume',
+              strategy_resolution: {
+                strategy: 'generalist_online_resume',
+                cultural_standard: lang === 'en' ? 'anglo_saxon' : 'continental',
+                resolved_language: lang,
+                company_type: 'unknown',
+                origin_country: '',
+                rationale:
+                  lang === 'en'
+                    ? 'Generalist Online Resume defaults to Anglo-Saxon Standard for English.'
+                    : 'Generalist Online Resume defaults to Continental Standard for French/Portuguese.',
+                company_summary: '',
+                engineering_focus: '',
+                sources: [],
+                corpus_precedent: '',
+              },
             },
           });
           onEvent({
@@ -460,6 +490,19 @@ describe('App Studio Workspace', () => {
       expect(screen.getByRole('tab', { name: /^FR/i })).toBeInTheDocument();
       expect(screen.getByRole('tab', { name: /^PT-BR/i })).toBeInTheDocument();
     });
+
+    // After batch completes, EN is selected first with its own Anglo-Saxon standard
+    // while the batch process strip summarizes all 3 completed languages.
+    expect(screen.getByTestId('batch-process-summary')).toHaveTextContent(
+      /Batch \(3\/3\):.*EN.*Anglo-Saxon.*FR.*Continental.*PT-BR.*Continental/i,
+    );
+    expect(screen.getByTestId('strategy-resolution-banner')).toHaveTextContent(
+      /Viewing EN:.*Anglo-Saxon \(No Photo\)/i,
+    );
+    await user.click(screen.getByRole('tab', { name: /^PT-BR/i }));
+    expect(screen.getByTestId('strategy-resolution-banner')).toHaveTextContent(
+      /Viewing PT-BR:.*Continental \(Photo \+ Interests\)/i,
+    );
 
     await user.click(screen.getByRole('button', { name: /^Save All \(3\)$/i }));
     await waitFor(() => {
@@ -584,9 +627,6 @@ describe('App Studio Workspace', () => {
       'cursor-zoom-out',
       'disabled:cursor-not-allowed',
     );
-    expect(
-      screen.getByRole('button', { name: /Refresh backend status/i }),
-    ).toHaveClass('cursor-pointer', 'disabled:cursor-wait');
 
     // Field titles are copyable text and clicking them does not focus the input below
     const countryTitle = screen.getByText(/^Country$/i);
@@ -614,7 +654,7 @@ describe('App Studio Workspace', () => {
     const { unmount } = render(<App api={api} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/gemini-4-hydrogen \(PII Shield\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/gemini-4-hydrogen \+ PII Shield/i)).toBeInTheDocument();
     });
 
     const geminiBtn = screen.getByRole('button', { name: /Gemini/i });
@@ -622,10 +662,10 @@ describe('App Studio Workspace', () => {
     expect(geminiBtn).toHaveAttribute('aria-pressed', 'true');
     expect(localBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Switch to Local 4B and confirm pill + request payload update
+    // Switch to Local 4B and confirm subtitle + request payload update
     await user.click(localBtn);
     expect(localBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/qwen3\.5:4b \(4096 ctx\)/i)).toBeInTheDocument();
+    expect(screen.getByText(/qwen3\.5:4b \+ Tesseract OCR/i)).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
     await user.click(
@@ -655,5 +695,71 @@ describe('App Studio Workspace', () => {
       'aria-pressed',
       'true',
     );
+  });
+
+  it('surfaces diagnostic panel only when a backend component fails and locks workspace tabs while running', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi({
+      components: [
+        {
+          id: 'mongodb',
+          name: 'MongoDB',
+          status: 'error',
+          detail: 'MongoDB ping failed (ServerSelectionTimeoutError).',
+          required: true,
+        },
+        { id: 'gemini', name: 'Gemini API', status: 'ok', detail: 'Verified.', required: false },
+        { id: 'pdflatex', name: 'pdflatex', status: 'ok', detail: 'Found.', required: true },
+      ],
+    });
+
+    let resolveStream!: () => void;
+    vi.spyOn(api, 'streamPipeline').mockImplementation(
+      (_payload, onEvent) =>
+        new Promise<void>((resolve) => {
+          onEvent({
+            event: 'status',
+            data: {
+              stage: 'reasoner',
+              document_type: 'resume',
+              language: 'en',
+              message: 'Running Reasoner for Resume (EN)...',
+            },
+          });
+          resolveStream = resolve;
+        }),
+    );
+
+    render(<App api={api} />);
+
+    // Diagnostic trigger appears because MongoDB failed live probe
+    const diagBtn = await screen.findByTestId('system-diagnostics-trigger');
+    expect(diagBtn).toHaveTextContent(/1 issue: MongoDB/i);
+    await user.click(diagBtn);
+    const popover = screen.getByTestId('system-diagnostics-popover');
+    expect(popover).toHaveTextContent(/ServerSelectionTimeoutError/i);
+
+    // Start a multi-language run and verify workspace tabs are hidden while in-flight
+    await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
+    await user.click(
+      screen.getByRole('button', {
+        name: /Generate Generalist Resumes \(EN, FR, PT-BR\)/i,
+      }),
+    );
+
+    expect(screen.getByTestId('workspace-processing-bar')).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^FR/i })).not.toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: /^PT-BR/i })).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole('button', { name: /2\. LaTeX & Preview/i }),
+    ).not.toBeInTheDocument();
+
+    // Abort unlocks the UI without exposing incomplete FR/PT-BR tabs
+    await user.click(screen.getByRole('button', { name: /^Abort$/i }));
+    resolveStream();
+    await waitFor(() => {
+      expect(screen.queryByTestId('workspace-processing-bar')).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole('tab', { name: /^FR/i })).not.toBeInTheDocument();
   });
 });

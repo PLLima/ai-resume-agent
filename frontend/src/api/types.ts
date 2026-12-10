@@ -1,6 +1,15 @@
 export type DocumentType = 'resume' | 'cover_letter';
 export type DocumentMode = 'resume' | 'cover_letter' | 'both';
 export type LLMProvider = 'gemini' | 'ollama';
+export type ComponentHealthStatus = 'ok' | 'degraded' | 'error' | 'unconfigured';
+
+export interface ComponentHealth {
+  id: string;
+  name: string;
+  status: ComponentHealthStatus;
+  detail: string;
+  required: boolean;
+}
 
 export type StrategyType =
   | 'targeted_resume'
@@ -33,6 +42,7 @@ export interface LatexDiagnostic {
 
 export interface HealthResponse {
   status: 'ok';
+  probed?: boolean;
   active_provider?: LLMProvider;
   gemini_configured?: boolean;
   gemini_model?: string;
@@ -47,6 +57,7 @@ export interface HealthResponse {
   pdflatex_available: boolean;
   cloudinary_configured: boolean;
   github_deploy_configured: boolean;
+  components?: ComponentHealth[];
 }
 
 export interface StrategyResolution {

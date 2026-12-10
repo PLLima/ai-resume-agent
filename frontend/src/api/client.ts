@@ -126,8 +126,12 @@ export class StudioApiClient {
     return `${this.baseUrl}/api/artifacts/${encodeURIComponent(artifactId)}/pdf`;
   }
 
-  public async fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
-    const response = await fetch(`${this.baseUrl}/api/health`, {
+  public async fetchHealth(
+    signal?: AbortSignal,
+    probe = true,
+  ): Promise<HealthResponse> {
+    const query = probe ? '?probe=true' : '';
+    const response = await fetch(`${this.baseUrl}/api/health${query}`, {
       method: 'GET',
       signal,
     });
