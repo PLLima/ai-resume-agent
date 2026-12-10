@@ -159,7 +159,7 @@ LINGUISTIC & FORMATTING DIRECTIVES:
 8. Markdown to LaTeX Emphasis: Translate Markdown emphasis into LaTeX: use '*word*' for bold ('\textbf{word}') and '**word**' for italic ('\textit{word}'). Never print raw asterisks."""
 
 COVER_LETTER_STRATEGY = r"""LINGUISTIC & FORMATTING DIRECTIVES:
-1. Length Constraint: STRICTLY fit on 1-page. Include PDF metadata sanitization (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, `\hypersetup{pdftitle={...}, pdfauthor={...}, pdfcreator={}, pdfproducer={}}`).
+1. Length Constraint: STRICTLY fit on 1-page. NEVER include a profile photograph (`ProfilePhoto.jpg` or `ProfilePhoto_light.jpg`) anywhere in a cover letter; use `Signature.pdf` solely for the closing signature when applicable. Include PDF metadata sanitization (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, `\hypersetup{pdftitle={...}, pdfauthor={...}, pdfcreator={}, pdfproducer={}}`).
 2. Portuguese (PT-BR): Strictly use 1st-person past tense active verbs.
 3. French (FR): Enforce perfect elision (e.g., "d'apprentissage", never "de apprentissage").
 4. Casing & Terminology: Accurately translate 'Machine Learning'. Never capitalize generic nouns.
@@ -168,15 +168,22 @@ COVER_LETTER_STRATEGY = r"""LINGUISTIC & FORMATTING DIRECTIVES:
 7. Markdown to LaTeX Emphasis: Translate Markdown emphasis into LaTeX: use '*word*' for bold ('\textbf{word}') and '**word**' for italic ('\textit{word}'). Never print raw asterisks."""
 
 
-def get_default_profile_photo(strategy: str) -> str:
+def get_default_profile_photo(
+    strategy: str,
+    document_type: str = "resume",
+) -> str | None:
     """
-    Returns the recommended default profile photo asset filename based on strategy.
+    Returns the recommended default profile photo asset filename based on strategy
+    and document type.
 
+    Cover letters NEVER include a profile photo and always return None.
     ProfilePhoto.jpg: High-resolution asset for archival (master_cv) and
     high-DPI printed networking handouts (networking_resume).
     ProfilePhoto_light.jpg: Compressed lightweight asset for ATS portal
     uploads (targeted_resume) and web downloads (generalist_online_resume).
     """
+    if document_type == "cover_letter":
+        return None
     if strategy in ("master_cv", "networking_resume", "in_person"):
         return "ProfilePhoto.jpg"
     return "ProfilePhoto_light.jpg"

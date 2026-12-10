@@ -78,6 +78,12 @@ class TestStrategyRules(unittest.TestCase):
             get_default_profile_photo("generalist_online_resume"),
             "ProfilePhoto_light.jpg",
         )
+        self.assertIsNone(
+            get_default_profile_photo("targeted_resume", document_type="cover_letter")
+        )
+        self.assertIsNone(
+            get_default_profile_photo("master_cv", document_type="cover_letter")
+        )
 
     def test_generalist_online_privacy_rules(self):
         """Verify generalist_online_resume enforces public privacy and metadata rules."""
@@ -378,6 +384,31 @@ class TestPromptGenerators(unittest.TestCase):
         self.assertIn("Current Compiled Page Count: unknown", prompt)
         self.assertIn("ProfilePhoto.jpg", prompt)
         self.assertIn(r"standard black (`\textbf{...}`)", prompt)
+
+    def test_cover_letter_prompts_forbid_profile_photos(self):
+        """Verify cover letters never receive a profile photo even if one is passed."""
+        gen_prompt = get_coder_prompt(
+            filtered_content="Letter points",
+            document_type="cover_letter",
+            strategy="targeted_resume",
+            profile_photo_filename="ProfilePhoto.jpg",
+            target_language="en",
+        )
+        self.assertIn(
+            "NONE (Cover letters NEVER include a profile photo)", gen_prompt
+        )
+        self.assertIn("NEVER include a profile photograph", gen_prompt)
+
+        retry_prompt = get_coder_retry_prompt(
+            broken_latex=r"\documentclass{article}",
+            error_feedback="Fix spacing",
+            document_type="cover_letter",
+            strategy="targeted_resume",
+            profile_photo_filename="ProfilePhoto_light.jpg",
+        )
+        self.assertIn(
+            "NONE (Cover letters NEVER include a profile photo)", retry_prompt
+        )
 
 
 if __name__ == "__main__":

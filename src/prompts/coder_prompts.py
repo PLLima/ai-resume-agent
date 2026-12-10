@@ -5,6 +5,22 @@ Module containing prompts for the Coder Agent.
 from src.prompts.strategy_rules import get_default_profile_photo, get_strategy_rules
 from src.utils.skill_sorter import format_target_language
 
+_NO_COVER_LETTER_PHOTO_LABEL = (
+    "NONE (Cover letters NEVER include a profile photo)"
+)
+
+
+def _resolve_photo_asset_label(
+    document_type: str,
+    strategy: str,
+    profile_photo_filename: str | None,
+) -> str:
+    if document_type == "cover_letter":
+        return _NO_COVER_LETTER_PHOTO_LABEL
+    if profile_photo_filename is not None:
+        return profile_photo_filename
+    return get_default_profile_photo(strategy, document_type) or _NO_COVER_LETTER_PHOTO_LABEL
+
 
 def get_coder_prompt(
     filtered_content: str,
@@ -19,9 +35,9 @@ def get_coder_prompt(
     doc_type_clean = document_type.replace("_", " ")
     strategy_text = get_strategy_rules(strategy, document_type)
     target_language_label = format_target_language(target_language)
-
-    if profile_photo_filename is None:
-        profile_photo_filename = get_default_profile_photo(strategy)
+    resolved_photo = _resolve_photo_asset_label(
+        document_type, strategy, profile_photo_filename
+    )
 
     return rf"""You are an expert LaTeX programmer.
 Based on the following experience points and the Reasoner's blueprint, generate a COMPLETE,
@@ -33,7 +49,7 @@ Always include PDF metadata sanitization in the preamble (`\pdfinfoomitdate=1`, 
 Generate ONLY valid LaTeX code without any markdown formatting or explanations.
 
 Target Language: {target_language_label}
-Profile Photo Asset (use ONLY when the active strategy requires a photo): {profile_photo_filename}
+Profile Photo Asset (use ONLY when the active strategy requires a photo): {resolved_photo}
 
 {strategy_text}
 
@@ -56,9 +72,9 @@ def get_coder_retry_prompt(
     doc_type_clean = document_type.replace("_", " ")
     strategy_text = get_strategy_rules(strategy, document_type)
     target_language_label = format_target_language(target_language)
-
-    if profile_photo_filename is None:
-        profile_photo_filename = get_default_profile_photo(strategy)
+    resolved_photo = _resolve_photo_asset_label(
+        document_type, strategy, profile_photo_filename
+    )
 
     page_note = (
         f"Current Compiled Page Count: {page_count} "
@@ -73,7 +89,7 @@ Always keep the candidate's full name in standard black (`\textbf{{...}}`) and p
 Generate ONLY complete, valid, compilable LaTeX code without any markdown formatting or explanations.
 
 Target Language: {target_language_label}
-Profile Photo Asset (use ONLY when the active strategy requires a photo): {profile_photo_filename}
+Profile Photo Asset (use ONLY when the active strategy requires a photo): {resolved_photo}
 {page_note}
 
 Feedback & Compiler Errors to Fix:
