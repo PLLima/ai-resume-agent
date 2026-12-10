@@ -98,7 +98,6 @@ export function JobConfigSidebar({
   const canGenerate = missingFields.length === 0 && !isImportingImages;
   const resumeLocked = form.includeResume && !form.includeCoverLetter;
   const coverLetterLocked = form.includeCoverLetter && !form.includeResume;
-  const labelCursorClass = isBusy ? 'cursor-not-allowed' : 'cursor-pointer';
 
   const handleToggleOutput = (target: 'resume' | 'cover_letter') => {
     if (target === 'resume') {
@@ -251,7 +250,7 @@ export function JobConfigSidebar({
 
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         <div className="space-y-1.5">
-          <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+          <span className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted">
             Workflow
           </span>
           <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-surface-elevated p-1">
@@ -287,14 +286,15 @@ export function JobConfigSidebar({
         {isBaseline ? (
           <>
             <div className="space-y-1.5">
-              <label
-                htmlFor="baseline-strategy-select"
-                className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
+              <span
+                id="baseline-strategy-label"
+                className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
               >
                 Baseline Document
-              </label>
+              </span>
               <select
                 id="baseline-strategy-select"
+                aria-labelledby="baseline-strategy-label"
                 value={form.baselineStrategy}
                 disabled={isBusy}
                 onChange={(e) =>
@@ -318,7 +318,7 @@ export function JobConfigSidebar({
             </div>
 
             <div className="space-y-1.5">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+              <span className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                 Target Language
               </span>
               <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-surface-elevated p-1">
@@ -343,7 +343,7 @@ export function JobConfigSidebar({
         ) : (
           <>
             <div className="space-y-2">
-              <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
+              <span className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted">
                 Output Documents
               </span>
               <div
@@ -428,14 +428,15 @@ export function JobConfigSidebar({
 
             <div className="grid grid-cols-2 gap-2.5">
               <div className="col-span-2 space-y-1">
-                <label
-                  htmlFor="role-input"
-                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
+                <span
+                  id="role-input-label"
+                  className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
                   Job Title <span className="text-accent">*</span>
-                </label>
+                </span>
                 <input
                   id="role-input"
+                  aria-labelledby="role-input-label"
                   type="text"
                   required
                   disabled={isBusy}
@@ -447,14 +448,15 @@ export function JobConfigSidebar({
               </div>
 
               <div className="space-y-1">
-                <label
-                  htmlFor="company-input"
-                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
+                <span
+                  id="company-input-label"
+                  className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
                   Company <span className="text-accent">*</span>
-                </label>
+                </span>
                 <input
                   id="company-input"
+                  aria-labelledby="company-input-label"
                   type="text"
                   required
                   disabled={isBusy}
@@ -466,14 +468,15 @@ export function JobConfigSidebar({
               </div>
 
               <div className="space-y-1">
-                <label
-                  htmlFor="country-input"
-                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
+                <span
+                  id="country-input-label"
+                  className="block cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
                   Country <span className="text-accent">*</span>
-                </label>
+                </span>
                 <input
                   id="country-input"
+                  aria-labelledby="country-input-label"
                   type="text"
                   required
                   disabled={isBusy}
@@ -487,11 +490,9 @@ export function JobConfigSidebar({
 
             <div className="space-y-1.5">
               <div className="flex items-center justify-between">
-                <label
-                  htmlFor="jd-textarea"
-                  className={`select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${
-                    isBusy || isImportingImages ? 'cursor-not-allowed' : 'cursor-pointer'
-                  }`}
+                <span
+                  id="jd-textarea-label"
+                  className="cursor-text select-text text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
                   {contextOptional ? (
                     'Focus / Event Notes (Optional)'
@@ -501,7 +502,7 @@ export function JobConfigSidebar({
                       <span className="text-accent">*</span>
                     </>
                   )}
-                </label>
+                </span>
                 <button
                   type="button"
                   disabled={isBusy || isImportingImages}
@@ -531,6 +532,7 @@ export function JobConfigSidebar({
               </div>
               <textarea
                 id="jd-textarea"
+                aria-labelledby="jd-textarea-label"
                 rows={11}
                 disabled={isBusy || isImportingImages}
                 value={form.jobDescription}

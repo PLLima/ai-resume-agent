@@ -470,5 +470,12 @@ describe('App Studio Workspace', () => {
     expect(
       screen.getByRole('button', { name: /Refresh backend status/i }),
     ).toHaveClass('cursor-pointer', 'disabled:cursor-wait');
+
+    // Field titles are copyable text and clicking them does not focus the input below
+    const countryTitle = screen.getByText(/^Country$/i);
+    const countryInput = screen.getByLabelText(/Country/i);
+    expect(countryTitle).toHaveClass('cursor-text', 'select-text');
+    await user.click(countryTitle);
+    expect(countryInput).not.toHaveFocus();
   });
 });
