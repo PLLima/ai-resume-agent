@@ -88,7 +88,28 @@ The **Tauri 2 + React/TypeScript + FastAPI + MongoDB + Cloudinary** architecture
 
 ---
 
-## 3. Target System Topology (Local-First Now, Hybrid-Ready Later)
+### Phase 4 — Platform Expansion: Multi-User Resume & Cover Letter Generation
+**Goal:** Open the Studio to other users so anyone can onboard their own career data, customize document templates, and generate resumes and cover letters with strict tenant isolation and privacy guarantees.
+
+#### Core Features
+- **Strict Multi-Tenant Data & Asset Isolation:**
+  - Scope every MongoDB document (`professionals`, `resumes`, `coverLetters`, `jobPostings`, `applications`, `userSettings`) to an authenticated `ownerUserId` enforced server-side on every query and mutation.
+  - Partition Cloudinary storage under per-user namespaces (`users/<userId>/resumes/<lang>/...`, `users/<userId>/cover-letters/<lang>/...`, `users/<userId>/assets/...`) with signed upload policies and strict cross-tenant access denial.
+  - Scope post-web historical corpus calibration (`DocumentCorpusAdvisor`) exclusively to the authenticated user's own approved documents—never leaking another user's career data or cover-letter prose across accounts.
+- **Zero-Database Self-Service Onboarding:**
+  - Guided onboarding wizard allowing new users to upload existing PDF, DOCX, or LaTeX resumes (or LinkedIn PDF exports) and automatically parse them into a validated, editable `professionals` profile with optional multi-language localization.
+  - User-specific profile photo (`ProfilePhoto.jpg` / EXIF-stripped `ProfilePhoto_light.jpg`), optional digital signature upload, custom target languages beyond `en`/`fr`/`pt-br`, and user-configurable default privacy rules (phone omission, location granularity, portfolio webhook/deploy opt-in).
+- **Template & Style Customization Engine:**
+  - Decouple candidate-specific prompt assumptions (e.g., university-specific scholarship rules or single-user portfolio URLs) into user-configurable template profiles (`templateProfiles` collection) supporting multiple LaTeX layouts (classic academic, compact ATS, Continental photo, modern engineering).
+- **Flexible Inference & Compute Tiers:**
+  - **Local-First Mode:** Users with capable hardware run local Ollama + `pdflatex` inside the Tauri desktop app while syncing only encrypted profile/document metadata to the hosted API.
+  - **BYOK / Cloud Compute Mode:** Users without local GPUs or LaTeX toolchains can supply their own LLM API keys (encrypted at rest via KMS/envelope encryption) or use a metered hosted inference + sandboxed containerized `pdflatex` compilation worker with per-user quotas and strict LaTeX security flags (`-no-shell-escape`, isolated ephemeral containers).
+- **Privacy Compliance & Account Lifecycle:**
+  - Full GDPR/LGPD self-service JSON/LaTeX/PDF data export and atomic account deletion cascading across MongoDB collections and Cloudinary assets.
+
+---
+
+## 3. Target System Topology (Local-First Now, Hybrid & Multi-Tenant Ready)
 
 ```text
 ┌────────────────────────────────────────────────────────────────────┐
@@ -120,4 +141,5 @@ The **Tauri 2 + React/TypeScript + FastAPI + MongoDB + Cloudinary** architecture
 All new collections will be documented in `def-database-structure.md` before implementation:
 - `jobPostings`: Normalized discovered/imported jobs (`source`, `externalId`, `url`, `company`, `title`, `location`, `description`, `matchScore`, `fetchedAt`, `status`).
 - `applications`: Application tracking records linking `professionalId`, `jobPostingId`, `resumeId`, `coverLetterId`, `status`, `appliedAt`, `companyResearchSummary`, `answeredQuestions[]`, and `notes`.
-- `users` / `sessions` (Phase 3): Account identity, encrypted credentials/OAuth links, and multi-device session tokens managed exclusively by the hosted auth API.
+- `users` / `sessions` (Phase 3–4): Account identity, encrypted credentials/OAuth links, roles, and multi-device session tokens managed exclusively by the hosted auth API.
+- `templateProfiles` / `userSettings` (Phase 4): Per-user LaTeX template presets, custom supported languages, privacy defaults, BYOK encrypted provider references, and optional external deploy hooks.
