@@ -164,31 +164,34 @@ export function PdfPreview({
           <button
             type="button"
             aria-label="Zoom out PDF"
+            title="Zoom out"
             disabled={!pdfUrl || zoom <= MIN_ZOOM}
             onClick={() =>
               setZoom((prev) => Math.max(MIN_ZOOM, Number((prev - ZOOM_STEP).toFixed(2))))
             }
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
+            className="inline-flex h-7 w-7 cursor-zoom-out items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
           <button
             type="button"
             aria-label="Reset PDF zoom"
+            title="Reset zoom to 100%"
             disabled={!pdfUrl}
             onClick={() => setZoom(1.0)}
-            className="rounded-md border border-border-subtle bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
+            className="cursor-pointer select-none rounded-md border border-border-subtle bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             {Math.round(zoom * 100)}%
           </button>
           <button
             type="button"
             aria-label="Zoom in PDF"
+            title="Zoom in"
             disabled={!pdfUrl || zoom >= MAX_ZOOM}
             onClick={() =>
               setZoom((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))))
             }
-            className="inline-flex h-7 w-7 items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:opacity-40"
+            className="inline-flex h-7 w-7 cursor-zoom-in items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>
@@ -198,7 +201,8 @@ export function PdfPreview({
               target="_blank"
               rel="noreferrer"
               aria-label="Open PDF in new tab"
-              className="ml-1 inline-flex h-7 w-7 items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary"
+              title="Open PDF in new tab"
+              className="ml-1 inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary"
             >
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
@@ -206,7 +210,11 @@ export function PdfPreview({
         </div>
       </div>
 
-      <div className="relative flex-1 overflow-auto bg-surface-base/70 p-4">
+      <div
+        className={`relative flex-1 overflow-auto bg-surface-base/70 p-4 ${
+          loading ? 'cursor-progress' : 'cursor-default'
+        }`}
+      >
         {!pdfUrl && (
           <div className="flex h-full flex-col items-center justify-center gap-2 text-center text-text-muted">
             <FileText className="h-10 w-10 opacity-40" />

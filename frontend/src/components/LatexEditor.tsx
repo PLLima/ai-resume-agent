@@ -45,8 +45,16 @@ const baseEditorTheme = EditorView.theme({
     overflow: 'auto',
     lineHeight: '1.6',
   },
+  '.cm-content': {
+    cursor: 'text',
+  },
   '.cm-gutters': {
     borderRight: '1px solid var(--border-subtle)',
+    cursor: 'default',
+    userSelect: 'none',
+  },
+  '.cm-lint-marker': {
+    cursor: 'help',
   },
 });
 
@@ -213,7 +221,9 @@ export function LatexEditor({
       ref={containerRef}
       data-testid="latex-codemirror"
       aria-label="LaTeX CodeMirror editor"
-      className="h-full w-full overflow-hidden rounded-b-xl bg-surface-panel"
+      className={`h-full w-full overflow-hidden rounded-b-xl bg-surface-panel ${
+        readOnly ? '[&_.cm-content]:cursor-default' : ''
+      }`}
     />
   );
 }

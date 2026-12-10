@@ -791,7 +791,7 @@ export function App({ api = studioApi }: AppProps) {
                         role="tab"
                         aria-selected={activeDocument === docType}
                         onClick={() => setActiveDocument(docType)}
-                        className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
+                        className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-semibold transition-colors ${
                           activeDocument === docType
                             ? 'bg-accent text-white shadow-sm'
                             : 'text-text-secondary hover:text-text-primary'
@@ -821,7 +821,7 @@ export function App({ api = studioApi }: AppProps) {
                 <button
                   type="button"
                   onClick={() => setActiveTab('blueprint')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     activeTab === 'blueprint'
                       ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
                       : 'text-text-muted hover:text-text-primary'
@@ -833,7 +833,7 @@ export function App({ api = studioApi }: AppProps) {
                 <button
                   type="button"
                   onClick={() => setActiveTab('latex')}
-                  className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`inline-flex cursor-pointer select-none items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     activeTab === 'latex'
                       ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
                       : 'text-text-muted hover:text-text-primary'
@@ -849,9 +849,11 @@ export function App({ api = studioApi }: AppProps) {
               {statusMessage && (
                 <span
                   role="status"
-                  className="inline-flex items-center gap-1.5 text-xs text-text-secondary"
+                  className={`inline-flex items-center gap-1.5 text-xs text-text-secondary ${
+                    isBusy || isImportingImages ? 'cursor-progress' : 'cursor-default'
+                  }`}
                 >
-                  {isBusy && (
+                  {(isBusy || isImportingImages) && (
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-accent" />
                   )}
                   {statusMessage}
@@ -876,8 +878,9 @@ export function App({ api = studioApi }: AppProps) {
                         key={id}
                         type="button"
                         aria-label={label}
+                        title={label}
                         onClick={() => setSplitMode(id)}
-                        className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                        className={`inline-flex h-7 w-7 cursor-pointer items-center justify-center rounded-md transition-colors ${
                           splitMode === id
                             ? 'bg-surface-panel text-text-primary shadow-xs'
                             : 'text-text-muted hover:text-text-primary'
@@ -892,7 +895,7 @@ export function App({ api = studioApi }: AppProps) {
                     type="button"
                     disabled={isBusy || !currentDoc.latexCode.trim()}
                     onClick={() => void handleCompile()}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:opacity-40"
+                    className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Hammer className="h-3.5 w-3.5" />
                     Recompile
@@ -903,7 +906,7 @@ export function App({ api = studioApi }: AppProps) {
                       type="button"
                       disabled={isBusy}
                       onClick={() => void handleSaveBoth()}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/20 disabled:opacity-40"
+                      className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
                     >
                       <Save className="h-3.5 w-3.5" />
                       Save Both
@@ -914,7 +917,7 @@ export function App({ api = studioApi }: AppProps) {
                     type="button"
                     disabled={isBusy || !currentDoc.compileResult?.artifact_id}
                     onClick={() => void handleSaveActive()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                    className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
                   >
                     <Save className="h-3.5 w-3.5" />
                     Save &amp; Publish
@@ -953,7 +956,7 @@ export function App({ api = studioApi }: AppProps) {
                   href={currentDoc.saveResult.pdf_url}
                   target="_blank"
                   rel="noreferrer"
-                  className="underline hover:opacity-80"
+                  className="cursor-pointer underline hover:opacity-80"
                 >
                   Open Cloudinary PDF
                 </a>
@@ -982,7 +985,7 @@ export function App({ api = studioApi }: AppProps) {
                   type="button"
                   disabled={isBusy || !currentDoc.blueprint.trim()}
                   onClick={() => void handleGenerateLatexFromBlueprint()}
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                  className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Generate LaTeX from Blueprint
                   <ArrowRight className="h-3.5 w-3.5" />
@@ -999,7 +1002,7 @@ export function App({ api = studioApi }: AppProps) {
                   }))
                 }
                 placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
-                className="min-h-[360px] flex-1 resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                className="min-h-[360px] flex-1 cursor-text resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               />
             </div>
           ) : (

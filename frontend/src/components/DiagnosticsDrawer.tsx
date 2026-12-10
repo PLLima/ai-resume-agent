@@ -40,7 +40,7 @@ export function DiagnosticsDrawer({
           <button
             type="button"
             onClick={() => setExpanded((prev) => !prev)}
-            className="inline-flex items-center gap-1.5 text-xs font-semibold text-text-primary hover:text-accent"
+            className="inline-flex cursor-pointer select-none items-center gap-1.5 text-xs font-semibold text-text-primary hover:text-accent"
           >
             {expanded ? (
               <ChevronDown className="h-3.5 w-3.5" />
@@ -66,7 +66,7 @@ export function DiagnosticsDrawer({
               <button
                 type="button"
                 onClick={() => setDrawerTab('diagnostics')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                className={`inline-flex cursor-pointer select-none items-center gap-1 rounded px-2 py-0.5 font-medium ${
                   drawerTab === 'diagnostics'
                     ? 'bg-surface-panel text-text-primary shadow-xs'
                     : 'text-text-muted hover:text-text-primary'
@@ -78,7 +78,7 @@ export function DiagnosticsDrawer({
               <button
                 type="button"
                 onClick={() => setDrawerTab('log')}
-                className={`inline-flex items-center gap-1 rounded px-2 py-0.5 font-medium ${
+                className={`inline-flex cursor-pointer select-none items-center gap-1 rounded px-2 py-0.5 font-medium ${
                   drawerTab === 'log'
                     ? 'bg-surface-panel text-text-primary shadow-xs'
                     : 'text-text-muted hover:text-text-primary'
@@ -113,12 +113,22 @@ export function DiagnosticsDrawer({
                     <li key={`${diag.line ?? 'none'}-${idx}`}>
                       <button
                         type="button"
+                        disabled={diag.line === null}
+                        title={
+                          diag.line !== null
+                            ? `Jump to line ${diag.line}`
+                            : undefined
+                        }
                         onClick={() => {
                           if (diag.line !== null) {
                             onJumpToLine(diag.line);
                           }
                         }}
-                        className="flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors hover:bg-red-500/10"
+                        className={`flex w-full items-start gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-400 transition-colors ${
+                          diag.line !== null
+                            ? 'cursor-pointer hover:bg-red-500/10'
+                            : 'cursor-default disabled:cursor-default'
+                        }`}
                       >
                         <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
                         <span>
@@ -135,7 +145,7 @@ export function DiagnosticsDrawer({
                 </ul>
               )
             ) : (
-              <pre className="whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-text-secondary">
+              <pre className="cursor-text select-text whitespace-pre-wrap font-mono text-[11px] leading-relaxed text-text-secondary">
                 {compileResult?.log_output || 'No pdflatex output captured yet.'}
               </pre>
             )}
@@ -149,14 +159,14 @@ export function DiagnosticsDrawer({
               value={fixFeedback}
               onChange={(e) => onChangeFixFeedback(e.target.value)}
               placeholder="Describe LaTeX fixes, spacing trims, or content edits for the Coder to apply..."
-              className="flex-1 resize-none rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+              className="flex-1 cursor-text resize-none rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed"
             />
             <div className="flex items-center justify-end">
               <button
                 type="button"
                 disabled={isBusy || !hasLatex || !fixFeedback.trim()}
                 onClick={onRunFix}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
               >
                 <Wrench className="h-3.5 w-3.5" />
                 Fix with AI &amp; Recompile

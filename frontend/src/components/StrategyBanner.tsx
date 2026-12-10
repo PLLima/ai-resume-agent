@@ -51,10 +51,10 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
   return (
     <div
       data-testid="strategy-resolution-banner"
-      className="flex flex-col gap-1 border-b border-border-subtle bg-surface-elevated/60 px-4 py-2 text-xs"
+      className="flex cursor-default flex-col gap-1 border-b border-border-subtle bg-surface-elevated/60 px-4 py-2 text-xs"
     >
       <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
+        <span className="inline-flex select-none items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
           <Compass className="h-3 w-3" />
           {STRATEGY_LABELS[resolution.strategy]}
         </span>
@@ -92,7 +92,7 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
               href={src}
               target="_blank"
               rel="noreferrer"
-              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-accent hover:underline"
+              className="inline-flex shrink-0 cursor-pointer items-center gap-0.5 font-medium text-accent hover:underline"
             >
               {formatSourceHost(src)}
               <ExternalLink className="h-2.5 w-2.5" />

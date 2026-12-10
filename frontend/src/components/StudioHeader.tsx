@@ -27,7 +27,7 @@ function StatusPill({
 }) {
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
+      className={`inline-flex cursor-default select-none items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-medium transition-colors ${
         ok
           ? 'border-emerald-500/25 bg-emerald-500/10 text-emerald-500 dark:text-emerald-400'
           : 'border-amber-500/25 bg-amber-500/10 text-amber-600 dark:text-amber-400'
@@ -46,7 +46,7 @@ export function StudioHeader({
   onRefreshHealth,
 }: StudioHeaderProps) {
   return (
-    <header className="flex h-14 shrink-0 items-center justify-between border-b border-border-subtle bg-surface-panel px-4">
+    <header className="flex h-14 shrink-0 cursor-default select-none items-center justify-between border-b border-border-subtle bg-surface-panel px-4">
       <div className="flex items-center gap-3">
         <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-accent text-sm font-bold text-white shadow-sm">
           AI
@@ -93,7 +93,7 @@ export function StudioHeader({
         ) : (
           <span
             role="status"
-            className="inline-flex items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-500"
+            className="inline-flex cursor-help items-center gap-1.5 rounded-full border border-red-500/30 bg-red-500/10 px-2.5 py-1 text-xs font-medium text-red-500"
             title={healthError ?? 'Backend offline'}
           >
             <WifiOff className="h-3.5 w-3.5" />
@@ -106,7 +106,7 @@ export function StudioHeader({
           onClick={onRefreshHealth}
           disabled={checkingHealth}
           aria-label="Refresh backend status"
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
+          className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-wait disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
         </button>

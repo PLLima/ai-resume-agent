@@ -96,6 +96,9 @@ export function JobConfigSidebar({
   const contextOptional = isContextOptional(form);
   const missingFields = getMissingRequiredFields(form);
   const canGenerate = missingFields.length === 0 && !isImportingImages;
+  const resumeLocked = form.includeResume && !form.includeCoverLetter;
+  const coverLetterLocked = form.includeCoverLetter && !form.includeResume;
+  const labelCursorClass = isBusy ? 'cursor-not-allowed' : 'cursor-pointer';
 
   const handleToggleOutput = (target: 'resume' | 'cover_letter') => {
     if (target === 'resume') {
@@ -227,7 +230,9 @@ export function JobConfigSidebar({
       onDragOver={handleDragOver}
       onDragLeave={handleDragLeave}
       onDrop={(e) => void handleDrop(e)}
-      className="relative flex w-full shrink-0 flex-col border-b border-border-subtle bg-surface-panel lg:w-[370px] lg:border-r lg:border-b-0"
+      className={`relative flex w-full shrink-0 flex-col border-b border-border-subtle bg-surface-panel lg:w-[370px] lg:border-r lg:border-b-0 ${
+        isDraggingFiles ? 'cursor-copy' : 'cursor-default'
+      }`}
     >
       {isDraggingFiles && !isBaseline && (
         <div
@@ -254,7 +259,7 @@ export function JobConfigSidebar({
               type="button"
               disabled={isBusy}
               onClick={() => onChange({ workflowMode: 'application' })}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-all disabled:cursor-not-allowed ${
                 !isBaseline
                   ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
                   : 'text-text-muted hover:text-text-primary'
@@ -267,7 +272,7 @@ export function JobConfigSidebar({
               type="button"
               disabled={isBusy}
               onClick={() => onChange({ workflowMode: 'baseline' })}
-              className={`inline-flex items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-all ${
+              className={`inline-flex cursor-pointer select-none items-center justify-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium transition-all disabled:cursor-not-allowed ${
                 isBaseline
                   ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
                   : 'text-text-muted hover:text-text-primary'
@@ -284,7 +289,7 @@ export function JobConfigSidebar({
             <div className="space-y-1.5">
               <label
                 htmlFor="baseline-strategy-select"
-                className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
               >
                 Baseline Document
               </label>
@@ -297,7 +302,7 @@ export function JobConfigSidebar({
                     baselineStrategy: e.target.value as BaselineStrategyType,
                   })
                 }
-                className="w-full rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-xs font-medium text-text-primary focus:border-accent focus:outline-none"
+                className="w-full cursor-pointer rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-xs font-medium text-text-primary focus:border-accent focus:outline-none disabled:cursor-not-allowed"
               >
                 {BASELINE_STRATEGIES.map((item) => (
                   <option key={item.value} value={item.value}>
@@ -323,7 +328,7 @@ export function JobConfigSidebar({
                     type="button"
                     disabled={isBusy}
                     onClick={() => onChange({ baselineLanguage: lang.value })}
-                    className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${
+                    className={`cursor-pointer select-none rounded-md px-2 py-1.5 text-xs font-semibold transition-all disabled:cursor-not-allowed ${
                       form.baselineLanguage === lang.value
                         ? 'bg-surface-panel text-text-primary shadow-sm ring-1 ring-border-subtle'
                         : 'text-text-muted hover:text-text-primary'
@@ -350,8 +355,15 @@ export function JobConfigSidebar({
                   type="button"
                   disabled={isBusy}
                   aria-pressed={form.includeResume}
+                  title={
+                    resumeLocked
+                      ? 'At least one output document must remain selected'
+                      : undefined
+                  }
                   onClick={() => handleToggleOutput('resume')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex select-none items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed ${
+                    resumeLocked ? 'cursor-default' : 'cursor-pointer'
+                  } ${
                     form.includeResume
                       ? 'border-accent bg-accent text-white shadow-sm'
                       : 'border-border-subtle bg-surface-elevated text-text-secondary hover:border-accent/50 hover:text-text-primary'
@@ -364,8 +376,15 @@ export function JobConfigSidebar({
                   type="button"
                   disabled={isBusy}
                   aria-pressed={form.includeCoverLetter}
+                  title={
+                    coverLetterLocked
+                      ? 'At least one output document must remain selected'
+                      : undefined
+                  }
                   onClick={() => handleToggleOutput('cover_letter')}
-                  className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all ${
+                  className={`inline-flex select-none items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition-all disabled:cursor-not-allowed ${
+                    coverLetterLocked ? 'cursor-default' : 'cursor-pointer'
+                  } ${
                     form.includeCoverLetter
                       ? 'border-accent bg-accent text-white shadow-sm'
                       : 'border-border-subtle bg-surface-elevated text-text-secondary hover:border-accent/50 hover:text-text-primary'
@@ -384,7 +403,7 @@ export function JobConfigSidebar({
                   onClick={() =>
                     onChange({ networkingHandout: !form.networkingHandout })
                   }
-                  className={`flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-all ${
+                  className={`flex w-full cursor-pointer select-none items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-all disabled:cursor-not-allowed ${
                     form.networkingHandout
                       ? 'border-accent/50 bg-accent/10 text-accent'
                       : 'border-border-subtle bg-surface-elevated text-text-secondary hover:text-text-primary'
@@ -411,7 +430,7 @@ export function JobConfigSidebar({
               <div className="col-span-2 space-y-1">
                 <label
                   htmlFor="role-input"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
                 >
                   Job Title <span className="text-accent">*</span>
                 </label>
@@ -423,14 +442,14 @@ export function JobConfigSidebar({
                   value={form.role}
                   onChange={(e) => onChange({ role: e.target.value })}
                   placeholder="e.g. Embedded Linux Engineer"
-                  className="w-full rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="w-full cursor-text rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed"
                 />
               </div>
 
               <div className="space-y-1">
                 <label
                   htmlFor="company-input"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
                 >
                   Company <span className="text-accent">*</span>
                 </label>
@@ -442,14 +461,14 @@ export function JobConfigSidebar({
                   value={form.company}
                   onChange={(e) => onChange({ company: e.target.value })}
                   placeholder="e.g. Stripe or Thales"
-                  className="w-full rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="w-full cursor-text rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed"
                 />
               </div>
 
               <div className="space-y-1">
                 <label
                   htmlFor="country-input"
-                  className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                  className={`block select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${labelCursorClass}`}
                 >
                   Country <span className="text-accent">*</span>
                 </label>
@@ -461,7 +480,7 @@ export function JobConfigSidebar({
                   value={form.country}
                   onChange={(e) => onChange({ country: e.target.value })}
                   placeholder="e.g. France"
-                  className="w-full rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                  className="w-full cursor-text rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed"
                 />
               </div>
             </div>
@@ -470,7 +489,9 @@ export function JobConfigSidebar({
               <div className="flex items-center justify-between">
                 <label
                   htmlFor="jd-textarea"
-                  className="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
+                  className={`select-none text-[11px] font-semibold uppercase tracking-wider text-text-muted ${
+                    isBusy || isImportingImages ? 'cursor-not-allowed' : 'cursor-pointer'
+                  }`}
                 >
                   {contextOptional ? (
                     'Focus / Event Notes (Optional)'
@@ -485,7 +506,11 @@ export function JobConfigSidebar({
                   type="button"
                   disabled={isBusy || isImportingImages}
                   onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:opacity-50"
+                  className={`inline-flex cursor-pointer select-none items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:opacity-50 ${
+                    isImportingImages
+                      ? 'disabled:cursor-progress'
+                      : 'disabled:cursor-not-allowed'
+                  }`}
                 >
                   {isImportingImages ? (
                     <Loader2 className="h-3 w-3 animate-spin text-accent" />
@@ -512,7 +537,11 @@ export function JobConfigSidebar({
                 onChange={(e) => onChange({ jobDescription: e.target.value })}
                 onPaste={handleJdPaste}
                 placeholder="Paste text, Ctrl+V a screenshot or image file, drag & drop files here, or use Import..."
-                className="w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+                className={`w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none ${
+                  isImportingImages
+                    ? 'cursor-progress'
+                    : 'cursor-text disabled:cursor-not-allowed'
+                }`}
               />
               <div className="flex items-center justify-between text-[11px] text-text-muted">
                 <span>{form.jobDescription.trim().length} chars</span>
@@ -520,7 +549,7 @@ export function JobConfigSidebar({
                   <button
                     type="button"
                     onClick={() => onChange({ jobDescription: '' })}
-                    className="hover:text-text-primary"
+                    className="cursor-pointer select-none hover:text-text-primary"
                   >
                     Clear
                   </button>
@@ -536,7 +565,7 @@ export function JobConfigSidebar({
           <button
             type="button"
             onClick={onCancel}
-            className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-400 transition-colors hover:bg-red-500/25"
+            className="flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-lg border border-red-500/40 bg-red-500/15 px-4 py-2.5 text-xs font-semibold text-red-400 transition-colors hover:bg-red-500/25"
           >
             <Square className="h-3.5 w-3.5 fill-current" />
             Stop Active Run
@@ -555,7 +584,7 @@ export function JobConfigSidebar({
               type="button"
               disabled={!canGenerate}
               onClick={onRunFullPipeline}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {getGenerateButtonLabel(form)}
@@ -564,7 +593,7 @@ export function JobConfigSidebar({
               type="button"
               disabled={!canGenerate}
               onClick={onDraftBlueprint}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+              className="flex w-full cursor-pointer select-none items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Layers className="h-3.5 w-3.5 text-text-secondary" />
               {!isBaseline && form.includeResume && form.includeCoverLetter

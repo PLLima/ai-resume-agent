@@ -440,4 +440,35 @@ describe('App Studio Workspace', () => {
       'Build autonomous robotics software in C++ and ROS.\n\n[Company Info]\nSkypod robots operate across 100+ warehouses worldwide.',
     );
   });
+
+  it('applies semantic cursor classes across interactive, locked, disabled, and zoom controls', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+
+    render(<App api={api} />);
+
+    // Sole active output button locks cursor-default while toggleable Cover Letter uses cursor-pointer
+    const resumeBtn = screen.getByRole('button', { name: /^Resume$/i });
+    const coverLetterBtn = screen.getByRole('button', { name: /^Cover Letter$/i });
+    expect(resumeBtn).toHaveClass('cursor-default');
+    expect(coverLetterBtn).toHaveClass('cursor-pointer');
+
+    await user.click(coverLetterBtn);
+    expect(resumeBtn).toHaveClass('cursor-pointer');
+    expect(coverLetterBtn).toHaveClass('cursor-pointer');
+
+    // Workspace tab switches to LaTeX & Preview where zoom buttons carry zoom-in / zoom-out cursors
+    await user.click(screen.getByRole('button', { name: /2\. LaTeX & Preview/i }));
+    expect(screen.getByRole('button', { name: /Zoom in PDF/i })).toHaveClass(
+      'cursor-zoom-in',
+      'disabled:cursor-not-allowed',
+    );
+    expect(screen.getByRole('button', { name: /Zoom out PDF/i })).toHaveClass(
+      'cursor-zoom-out',
+      'disabled:cursor-not-allowed',
+    );
+    expect(
+      screen.getByRole('button', { name: /Refresh backend status/i }),
+    ).toHaveClass('cursor-pointer', 'disabled:cursor-wait');
+  });
 });
