@@ -92,6 +92,7 @@ class GenerateRequest(BaseModel):
     document_type: DocumentType = "resume"
     document_mode: DocumentMode | None = None
     language: str = Field(default="auto", min_length=2, max_length=16)
+    languages: list[str] | None = None
     strategy: RequestedStrategyType = "auto"
     role: str | None = None
     company: str = "unknown-company"

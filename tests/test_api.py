@@ -506,6 +506,38 @@ class TestDocumentStudioAPI(unittest.TestCase):
         bad_resp = self.client.post("/api/jd/extract-image", json={"images": ["bad"]})
         self.assertEqual(bad_resp.status_code, 400)
 
+    def test_multi_language_baseline_stream_runs_all_selected_languages(self) -> None:
+        """Verify baseline stream generates EN, FR, PT-BR sequentially in a single SSE run."""
+        stream_resp = self.client.post(
+            "/api/pipeline/stream",
+            json={
+                "document_type": "resume",
+                "document_mode": "resume",
+                "language": "en",
+                "languages": ["en", "fr", "pt-br"],
+                "strategy": "generalist_online_resume",
+                "company": "none",
+                "country": "france",
+                "job_description": "",
+            },
+        )
+        self.assertEqual(stream_resp.status_code, 200)
+        events = _parse_sse_events(stream_resp.text)
+
+        compiled_events = [data for name, data in events if name == "compiled"]
+        self.assertEqual(
+            [item["language"] for item in compiled_events],
+            ["en", "fr", "pt-br"],
+        )
+        done_payload = dict(events)["done"]
+        self.assertEqual(done_payload["languages"], ["en", "fr", "pt-br"])
+
+        coder_calls = self.mock_coder.generate_latex.call_args_list
+        self.assertEqual(len(coder_calls), 3)
+        self.assertEqual(coder_calls[0].kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
+        self.assertEqual(coder_calls[1].kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
+        self.assertEqual(coder_calls[2].kwargs["keep_alive"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

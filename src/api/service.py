@@ -37,8 +37,10 @@ from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.company_research import (
     CompanyResearchClient,
+    ResolvedLanguage,
     StrategyResolution,
     format_strategy_context_block,
+    normalize_explicit_language,
 )
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.document_corpus import (
@@ -121,6 +123,19 @@ def _resolve_target_documents(req: GenerateRequest) -> list[DocumentType]:
     return [mode]
 
 
+def _resolve_target_languages(
+    req: GenerateRequest, fallback_language: ResolvedLanguage
+) -> list[ResolvedLanguage]:
+    if not req.languages:
+        return [fallback_language]
+    resolved: list[ResolvedLanguage] = []
+    for raw in req.languages:
+        norm = normalize_explicit_language(raw)
+        if norm is not None and norm not in resolved:
+            resolved.append(norm)
+    return resolved or [fallback_language]
+
+
 def _resolve_photo_for_document(
     doc_type: DocumentType,
     resolution: StrategyResolution,
@@ -156,6 +171,35 @@ class _StreamContext:
     sanitized: dict[str, Any]
     prof_id: str | None
     corpus: HistoricalCorpus = field(default_factory=HistoricalCorpus)
+
+
+def _build_stream_context(
+    req: GenerateRequest,
+    resolution: StrategyResolution,
+    professional_data: dict[str, Any],
+    corpus: HistoricalCorpus,
+) -> _StreamContext:
+    resolved_role = _resolve_role(req.role, resolution.strategy)
+    raw_prof_id = professional_data.get("_id")
+    return _StreamContext(
+        req=req,
+        resolution=resolution,
+        resolved_role=resolved_role,
+        base_job_description=_build_job_description(
+            resolved_role,
+            req.company,
+            req.country,
+            req.job_description,
+            strategy_context=format_strategy_context_block(resolution),
+        ),
+        sanitized=sanitize_professional_data(
+            professional_data,
+            resolution.strategy,
+            target_language=resolution.resolved_language,
+        ),
+        prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
+        corpus=corpus,
+    )
 
 
 def _load_historical_corpus(
@@ -526,12 +570,14 @@ class DocumentStudioService:
         strategy_schema = _to_strategy_schema(ctx.resolution)
         strategy_context = format_strategy_context_block(ctx.resolution)
 
+        lang_tag = active_language.upper()
         yield format_sse_event(
             "status",
             {
                 "stage": "reasoner",
                 "document_type": doc_type,
-                "message": f"Running Reasoner for {doc_label}...",
+                "language": active_language,
+                "message": f"Running Reasoner for {doc_label} ({lang_tag})...",
             },
         )
         doc_jd = ctx.base_job_description
@@ -584,7 +630,8 @@ class DocumentStudioService:
             {
                 "stage": "coder",
                 "document_type": doc_type,
-                "message": f"Generating LaTeX for {doc_label}...",
+                "language": active_language,
+                "message": f"Generating LaTeX for {doc_label} ({lang_tag})...",
             },
         )
         coder_keep_alive: float | str = 0 if is_last_doc else models.warm_keep_alive
@@ -608,7 +655,11 @@ class DocumentStudioService:
         )
         yield format_sse_event(
             "latex",
-            {"document_type": doc_type, "latex_code": cleaned_latex},
+            {
+                "document_type": doc_type,
+                "language": active_language,
+                "latex_code": cleaned_latex,
+            },
         )
 
         yield format_sse_event(
@@ -616,7 +667,8 @@ class DocumentStudioService:
             {
                 "stage": "compiler",
                 "document_type": doc_type,
-                "message": f"Compiling {doc_label} PDF with pdflatex...",
+                "language": active_language,
+                "message": f"Compiling {doc_label} ({lang_tag}) PDF with pdflatex...",
             },
         )
         compile_response = self.compile_latex(
@@ -633,6 +685,7 @@ class DocumentStudioService:
         progress.all_succeeded = progress.all_succeeded and compile_response.success
         compiled_payload = compile_response.model_dump()
         compiled_payload["document_type"] = doc_type
+        compiled_payload["language"] = active_language
         yield format_sse_event("compiled", compiled_payload)
 
     def stream_full_pipeline(self, req: GenerateRequest) -> Iterator[str]:
@@ -683,27 +736,6 @@ class DocumentStudioService:
                 "strategy", _to_strategy_schema(resolution).model_dump()
             )
 
-            resolved_role = _resolve_role(req.role, resolution.strategy)
-            ctx = _StreamContext(
-                req=req,
-                resolution=resolution,
-                resolved_role=resolved_role,
-                base_job_description=_build_job_description(
-                    resolved_role,
-                    req.company,
-                    req.country,
-                    req.job_description,
-                    strategy_context=format_strategy_context_block(resolution),
-                ),
-                sanitized=sanitize_professional_data(
-                    professional_data,
-                    resolution.strategy,
-                    target_language=resolution.resolved_language,
-                ),
-                prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
-                corpus=corpus,
-            )
-
             reasoner = self._reasoner_factory()
             coder = self._coder_factory()
             warm_keep_alive: float | str = (
@@ -717,20 +749,57 @@ class DocumentStudioService:
                 warm_keep_alive=warm_keep_alive,
             )
             target_docs = _resolve_target_documents(req)
+            target_languages = _resolve_target_languages(
+                req, resolution.resolved_language
+            )
             progress = _StreamProgress()
 
-            for idx, doc_type in enumerate(target_docs):
-                yield from self._stream_single_document(
-                    ctx,
-                    models,
-                    progress,
-                    doc_type,
-                    is_last_doc=idx == len(target_docs) - 1,
+            is_multi_lang_baseline = all(
+                (
+                    resolution.strategy in {"generalist_online_resume", "master_cv"},
+                    len(target_languages) > 1,
                 )
+            )
+            if is_multi_lang_baseline:
+                for idx, lang in enumerate(target_languages):
+                    lang_resolution = (
+                        self._integrations.company_research.resolve_strategy(
+                            company=req.company,
+                            role=req.role or "",
+                            country=req.country,
+                            job_description=req.job_description,
+                            requested_strategy=req.strategy,
+                            language=lang,
+                        )
+                    )
+                    lang_ctx = _build_stream_context(
+                        req, lang_resolution, professional_data, corpus
+                    )
+                    yield from self._stream_single_document(
+                        lang_ctx,
+                        models,
+                        progress,
+                        "resume",
+                        is_last_doc=idx == len(target_languages) - 1,
+                    )
+            else:
+                ctx = _build_stream_context(req, resolution, professional_data, corpus)
+                for idx, doc_type in enumerate(target_docs):
+                    yield from self._stream_single_document(
+                        ctx,
+                        models,
+                        progress,
+                        doc_type,
+                        is_last_doc=idx == len(target_docs) - 1,
+                    )
 
             yield format_sse_event(
                 "done",
-                {"success": progress.all_succeeded, "document_types": target_docs},
+                {
+                    "success": progress.all_succeeded,
+                    "document_types": target_docs,
+                    "languages": target_languages,
+                },
             )
         except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             yield format_sse_event("error", {"message": str(exc)})
