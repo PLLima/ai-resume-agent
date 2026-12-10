@@ -16,8 +16,6 @@
         "title": "AI Resume & Cover Letter Architect — Studio",
         "width": 1440,
         "height": 900,
-        "minWidth": 1024,
-        "minHeight": 680,
         "resizable": true,
         "center": true,
         "dragDropEnabled": false
