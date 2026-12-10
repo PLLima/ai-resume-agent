@@ -30,6 +30,7 @@ import {
 } from './components/LatexEditor';
 import { PdfPreview } from './components/PdfPreview';
 import { StudioHeader } from './components/StudioHeader';
+import { useSystemTheme } from './hooks/useSystemTheme';
 import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
@@ -51,7 +52,7 @@ const INITIAL_FORM: StudioFormState = {
 };
 
 export function App({ api = studioApi }: AppProps) {
-  const [isDark, setIsDark] = useState(true);
+  const isDark = useSystemTheme();
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
@@ -73,10 +74,6 @@ export function App({ api = studioApi }: AppProps) {
   const [focusRequest, setFocusRequest] = useState<EditorFocusRequest | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
-
-  useEffect(() => {
-    document.documentElement.classList.toggle('dark', isDark);
-  }, [isDark]);
 
   const loadHealth = useCallback(async () => {
     setCheckingHealth(true);
@@ -356,8 +353,6 @@ export function App({ api = studioApi }: AppProps) {
         health={health}
         healthError={healthError}
         checkingHealth={checkingHealth}
-        isDark={isDark}
-        onToggleTheme={() => setIsDark((prev) => !prev)}
         onRefreshHealth={() => void loadHealth()}
       />
 

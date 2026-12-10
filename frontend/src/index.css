@@ -25,6 +25,19 @@
   color-scheme: light;
 }
 
+@media (prefers-color-scheme: dark) {
+  :root {
+    --surface-base: #0c0f15;
+    --surface-panel: #131822;
+    --surface-elevated: #1b2230;
+    --border-subtle: #252f42;
+    --text-primary: #f3f4f6;
+    --text-secondary: #cbd5e1;
+    --text-muted: #8b98b0;
+    color-scheme: dark;
+  }
+}
+
 html.dark {
   --surface-base: #0c0f15;
   --surface-panel: #131822;

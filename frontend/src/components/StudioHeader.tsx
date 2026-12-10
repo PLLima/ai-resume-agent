@@ -4,9 +4,7 @@ import {
   Cpu,
   FileCode2,
   GitBranch,
-  Moon,
   RefreshCw,
-  Sun,
   WifiOff,
 } from 'lucide-react';
 import type { HealthResponse } from '../api/types';
@@ -15,8 +13,6 @@ interface StudioHeaderProps {
   health: HealthResponse | null;
   healthError: string | null;
   checkingHealth: boolean;
-  isDark: boolean;
-  onToggleTheme: () => void;
   onRefreshHealth: () => void;
 }
 
@@ -47,8 +43,6 @@ export function StudioHeader({
   health,
   healthError,
   checkingHealth,
-  isDark,
-  onToggleTheme,
   onRefreshHealth,
 }: StudioHeaderProps) {
   return (
@@ -115,15 +109,6 @@ export function StudioHeader({
           className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:opacity-50"
         >
           <RefreshCw className={`h-3.5 w-3.5 ${checkingHealth ? 'animate-spin' : ''}`} />
-        </button>
-
-        <button
-          type="button"
-          onClick={onToggleTheme}
-          aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
-          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary"
-        >
-          {isDark ? <Sun className="h-4 w-4" /> : <Moon className="h-4 w-4" />}
         </button>
       </div>
     </header>
