@@ -833,4 +833,61 @@ describe('App Studio Workspace', () => {
     ) as HTMLTextAreaElement;
     expect(rawEditor.value).toContain('### 1. Education');
   });
+
+  it('displays cover-letter-specific blueprint heading, subtitle, and register banner without resume photo/tag copy', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    vi.spyOn(api, 'generateBlueprint').mockResolvedValue({
+      professional_id: 'prof-1',
+      blueprint: [
+        '### Paragraph 1 — Opening Hook',
+        '',
+        '- Position double-degree background for Risk & Treasury Quantitative Research [Why?](#why "Connects CentraleSupelec math rigor directly to JPMorganChase risk modeling.")',
+      ].join('\n'),
+      resolved_role: 'Quantitative Research Analyst',
+      job_description_used: '',
+      language: 'en',
+      strategy: 'targeted_resume',
+      document_type: 'cover_letter',
+      strategy_resolution: {
+        strategy: 'targeted_resume',
+        cultural_standard: 'anglo_saxon',
+        resolved_language: 'en',
+        company_type: 'quant_ib',
+        origin_country: 'US',
+        rationale: 'JPMorganChase uses Anglo-Saxon business register.',
+        company_summary: 'JPMorganChase is a global investment bank.',
+        engineering_focus: 'Athena Python risk and derivatives platform.',
+        sources: [],
+        corpus_precedent: '',
+      },
+    });
+
+    render(<App api={api} />);
+    await user.click(screen.getByRole('button', { name: /^Cover Letter$/i }));
+    await user.click(screen.getByRole('button', { name: /^Resume$/i }));
+    await user.type(screen.getByLabelText(/Job Title/i), 'Quantitative Research Analyst');
+    await user.type(screen.getByLabelText(/Company/i), 'JPMorganChase');
+    await user.type(screen.getByLabelText(/Country/i), 'France');
+    await user.type(
+      screen.getByLabelText(/Job Description & Context/i),
+      'Quantitative risk modeling in Python and C++.',
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: /Stage 1 Only: Draft Blueprint/i }),
+    );
+
+    await screen.findByText(/^Stage 1 Cover Letter Blueprint$/i);
+    expect(
+      screen.getByText(/planned narrative angle, employer hooks, and verified proof points/i),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/\[TARGET MATCH\]/i)).not.toBeInTheDocument();
+
+    const banner = screen.getByTestId('strategy-resolution-banner');
+    expect(banner).toHaveTextContent(/Cover Letter/i);
+    expect(banner).toHaveTextContent(/Anglo-Saxon Register \(Signature\)/i);
+    expect(banner).not.toHaveTextContent(/Anglo-Saxon \(No Photo\)/i);
+    expect(banner).not.toHaveTextContent(/Targeted ATS/i);
+  });
 });

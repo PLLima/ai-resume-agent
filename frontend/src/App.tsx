@@ -739,7 +739,7 @@ export function App({ api = studioApi }: AppProps) {
         clReq.language = resumeRes.language;
         clReq.job_description = [
           form.jobDescription.trim(),
-          `Aligned Resume Blueprint:\n${resumeRes.blueprint}`,
+          `Reference Resume Blueprint (do NOT copy its resume structure — use strictly to keep project names, dates, and metrics consistent in your Cover Letter narrative):\n${resumeRes.blueprint}`,
         ]
           .filter(Boolean)
           .join('\n\n');
@@ -1100,6 +1100,7 @@ export function App({ api = studioApi }: AppProps) {
     (key) => ({
       key,
       label: getSlotDisplayLabel(key),
+      documentType: getSlotDocumentType(key),
       status: docs[key].status,
       resolution: docs[key].strategyResolution,
       pageCount: docs[key].compileResult?.page_count ?? null,
@@ -1376,6 +1377,7 @@ export function App({ api = studioApi }: AppProps) {
           {(activeSlotResolution || batchProcessItems.length > 1) && (
             <StrategyBanner
               resolution={activeSlotResolution}
+              documentType={activeDocType}
               activeLabel={getSlotDisplayLabel(activeSlot)}
               processItems={batchProcessItems}
               isRunning={isBusy}
@@ -1426,11 +1428,14 @@ export function App({ api = studioApi }: AppProps) {
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="min-w-0">
                     <h2 className="text-sm font-semibold text-text-primary">
-                      Stage 1 Tagged Blueprint ({getSlotDisplayLabel(activeSlot)})
+                      {activeDocType === 'cover_letter'
+                        ? 'Stage 1 Cover Letter Blueprint'
+                        : `Stage 1 Tagged Blueprint (${getSlotDisplayLabel(activeSlot)})`}
                     </h2>
                     <p className="text-xs text-text-muted">
-                      Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]`
-                      selections before generating LaTeX.
+                      {activeDocType === 'cover_letter'
+                        ? 'Review or refine the planned narrative angle, employer hooks, and verified proof points before generating LaTeX.'
+                        : 'Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]` selections before generating LaTeX.'}
                     </p>
                   </div>
                   {!isBusy && (

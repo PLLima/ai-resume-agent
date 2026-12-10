@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type {
   CompanyType,
+  DocumentType,
   StrategyResolution,
   StrategyType,
 } from '../api/types';
@@ -22,6 +23,7 @@ export type ProcessItemStatus = 'idle' | 'queued' | 'running' | 'ready' | 'error
 export interface ProcessItemSummary {
   key: string;
   label: string;
+  documentType?: DocumentType;
   status: ProcessItemStatus;
   resolution: StrategyResolution | null;
   pageCount: number | null;
@@ -30,6 +32,7 @@ export interface ProcessItemSummary {
 
 interface StrategyBannerProps {
   resolution: StrategyResolution | null;
+  documentType?: DocumentType;
   activeLabel?: string;
   processItems?: ProcessItemSummary[];
   isRunning?: boolean;
@@ -63,9 +66,15 @@ function formatSourceHost(url: string): string {
   }
 }
 
-function formatStandardShort(resolution: StrategyResolution | null): string {
+function formatStandardShort(
+  resolution: StrategyResolution | null,
+  documentType?: DocumentType,
+): string {
   if (!resolution) {
     return '';
+  }
+  if (documentType === 'cover_letter') {
+    return 'Signature';
   }
   return resolution.cultural_standard === 'anglo_saxon'
     ? 'Anglo-Saxon'
@@ -74,6 +83,7 @@ function formatStandardShort(resolution: StrategyResolution | null): string {
 
 export function StrategyBanner({
   resolution,
+  documentType = 'resume',
   activeLabel,
   processItems = [],
   isRunning = false,
@@ -86,6 +96,7 @@ export function StrategyBanner({
   const completedCount = processItems.filter(
     (item) => item.status === 'ready' || item.status === 'error',
   ).length;
+  const isCoverLetter = documentType === 'cover_letter';
   const isAnglo = resolution?.cultural_standard === 'anglo_saxon';
   const companyTypeLabel = resolution
     ? COMPANY_TYPE_LABELS[resolution.company_type]
@@ -110,7 +121,10 @@ export function StrategyBanner({
               : `Batch (${completedCount}/${processItems.length}):`}
           </span>
           {processItems.map((item) => {
-            const stdShort = formatStandardShort(item.resolution);
+            const stdShort = formatStandardShort(
+              item.resolution,
+              item.documentType,
+            );
             const pillClass =
               item.status === 'ready'
                 ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
@@ -161,7 +175,9 @@ export function StrategyBanner({
             )}
             <span className="inline-flex select-none items-center gap-1 rounded-full border border-accent/30 bg-accent/10 px-2.5 py-0.5 text-[11px] font-semibold text-accent">
               <Compass className="h-3 w-3" />
-              {STRATEGY_LABELS[resolution.strategy]}
+              {isCoverLetter
+                ? 'Cover Letter'
+                : STRATEGY_LABELS[resolution.strategy]}
             </span>
             <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-panel px-2.5 py-0.5 text-[11px] font-semibold text-text-primary">
               <Languages className="h-3 w-3 text-text-muted" />
@@ -175,9 +191,13 @@ export function StrategyBanner({
               }`}
             >
               <Globe className="h-3 w-3" />
-              {isAnglo
-                ? 'Anglo-Saxon (No Photo)'
-                : 'Continental (Photo + Interests)'}
+              {isCoverLetter
+                ? isAnglo
+                  ? 'Anglo-Saxon Register (Signature)'
+                  : 'Continental Register (Signature)'
+                : isAnglo
+                  ? 'Anglo-Saxon (No Photo)'
+                  : 'Continental (Photo + Interests)'}
             </span>
             {employerBadge && (
               <span className="inline-flex items-center gap-1 rounded-full border border-border-subtle bg-surface-panel px-2.5 py-0.5 text-[11px] font-medium text-text-secondary">
