@@ -46,6 +46,7 @@ The architecture supports five distinct document strategies:
 - [Ollama](https://ollama.com/) installed and running locally.
 - Model downloaded: `qwen3.5:9b` (`ollama pull qwen3.5:9b`).
 - Python 3.10+
+- Node.js 20+ (for the Studio frontend).
 - MongoDB instance running (local or cloud).
 - `pdflatex` installed (e.g., TeX Live or MacTeX).
 
@@ -92,19 +93,29 @@ python src/main.py resume en --strategy generalist_online_resume --profile-photo
 python src/main.py cover_letter fr --role data-scientist --company google --country france
 ```
 
-### Run the Local FastAPI Server
-Start the typed HTTP + SSE backend (interactive Swagger docs available at `http://127.0.0.1:8000/docs`):
+### Run the Visual Studio (FastAPI + React/TypeScript Frontend)
+Open two terminals:
 ```bash
+# Terminal 1 — Local FastAPI backend (Swagger docs at http://127.0.0.1:8000/docs)
 uvicorn src.api.app:app --host 127.0.0.1 --port 8000 --reload
+
+# Terminal 2 — React + TypeScript + CodeMirror 6 + pdf.js frontend (http://127.0.0.1:5173)
+npm --prefix frontend install
+npm --prefix frontend run dev
 ```
 
 The generated LaTeX source and compiled PDF are saved in a Cloudinary-compatible, language-aware folder structure inside `output/` (e.g., `output/resumes/en/2026-09-04_14-30-00_software-engineer_amazon_germany_en_resume.pdf`).
 
 ### Running Tests
 ```bash
-python -m unittest discover -s tests -v
-# Or with pytest installed:
-pytest -v
+# Backend tests (zero warnings enforced)
+python -W error -m unittest discover -s tests -v
+
+# Frontend tests, typecheck, lint (0 warnings), and production build
+npm --prefix frontend run test
+npm --prefix frontend run typecheck
+npm --prefix frontend run lint
+npm --prefix frontend run build
 ```
 
 ## 🗺️ Roadmap

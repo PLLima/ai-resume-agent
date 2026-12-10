@@ -229,4 +229,5 @@ output/
 # Frontend & Desktop (React / Vite / Tauri)
 node_modules/
 frontend/dist/
+*.tsbuildinfo
 src-tauri/target/

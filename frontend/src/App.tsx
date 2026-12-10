@@ -3,6 +3,8 @@ import {
   ArrowRight,
   CheckCircle2,
   Code2,
+  Columns2,
+  Eye,
   FileText,
   Hammer,
   Loader2,
@@ -17,13 +19,21 @@ import type {
   SaveDocumentResponse,
   StreamEvent,
 } from './api/types';
+import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import {
   JobConfigSidebar,
   type StudioFormState,
 } from './components/JobConfigSidebar';
+import {
+  type EditorFocusRequest,
+  LatexEditor,
+} from './components/LatexEditor';
+import { PdfPreview } from './components/PdfPreview';
 import { StudioHeader } from './components/StudioHeader';
+import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
+type SplitMode = 'split' | 'editor' | 'preview';
 
 interface AppProps {
   api?: StudioApiClient;
@@ -48,6 +58,7 @@ export function App({ api = studioApi }: AppProps) {
 
   const [form, setForm] = useState<StudioFormState>(INITIAL_FORM);
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('blueprint');
+  const [splitMode, setSplitMode] = useState<SplitMode>('split');
   const [isBusy, setIsBusy] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
@@ -58,6 +69,8 @@ export function App({ api = studioApi }: AppProps) {
   const [latexCode, setLatexCode] = useState<string>('');
   const [compileResult, setCompileResult] = useState<CompileResponse | null>(null);
   const [saveResult, setSaveResult] = useState<SaveDocumentResponse | null>(null);
+  const [fixFeedback, setFixFeedback] = useState<string>('');
+  const [focusRequest, setFocusRequest] = useState<EditorFocusRequest | null>(null);
 
   const abortRef = useRef<AbortController | null>(null);
 
@@ -82,6 +95,17 @@ export function App({ api = studioApi }: AppProps) {
   useEffect(() => {
     void loadHealth();
   }, [loadHealth]);
+
+  const applyCompileOutcome = (result: CompileResponse | null) => {
+    setCompileResult(result);
+    if (result) {
+      setLatexCode(result.sanitized_latex);
+      const suggestedFix = buildDefaultFixFeedback(result);
+      if (suggestedFix) {
+        setFixFeedback(suggestedFix);
+      }
+    }
+  };
 
   const buildGenerateRequest = (): GenerateRequest => ({
     document_type: form.documentType,
@@ -122,8 +146,7 @@ export function App({ api = studioApi }: AppProps) {
       setLatexCode(evt.data.latex_code);
       setActiveTab('latex');
     } else if (evt.event === 'compiled') {
-      setCompileResult(evt.data);
-      setLatexCode(evt.data.sanitized_latex);
+      applyCompileOutcome(evt.data);
       setActiveTab('latex');
     } else if (evt.event === 'done') {
       setStatusMessage(
@@ -199,7 +222,7 @@ export function App({ api = studioApi }: AppProps) {
         controller.signal,
       );
       setLatexCode(res.latex_code);
-      setCompileResult(res.compile_result);
+      applyCompileOutcome(res.compile_result);
       setStatusMessage('LaTeX generated and compiled.');
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
@@ -229,8 +252,7 @@ export function App({ api = studioApi }: AppProps) {
         },
         controller.signal,
       );
-      setCompileResult(res);
-      setLatexCode(res.sanitized_latex);
+      applyCompileOutcome(res);
       setStatusMessage(
         res.success
           ? `Compiled (${res.page_count ?? '?'} page${res.page_count === 1 ? '' : 's'}).`
@@ -239,6 +261,48 @@ export function App({ api = studioApi }: AppProps) {
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(err instanceof Error ? err.message : 'Compilation failed.');
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleFixWithAi = async () => {
+    if (!latexCode.trim() || !fixFeedback.trim()) {
+      return;
+    }
+    const controller = startOperation();
+    setStatusMessage('Repairing LaTeX with Coder and recompiling...');
+    try {
+      const res = await api.fixLatex(
+        {
+          latex_code: latexCode,
+          error_feedback: fixFeedback,
+          document_type: form.documentType,
+          language: form.language,
+          strategy: form.strategy,
+          role: form.role.trim() || resolvedRole,
+          company: form.company.trim() || 'unknown-company',
+          country: form.country.trim() || 'unknown-country',
+          profile_photo: form.profilePhoto || null,
+          page_count: compileResult?.page_count ?? null,
+          compile_pdf: true,
+        },
+        controller.signal,
+      );
+      setLatexCode(res.latex_code);
+      applyCompileOutcome(res.compile_result);
+      if (res.compile_result?.success && !res.compile_result.page_overflow) {
+        setFixFeedback('');
+      }
+      setStatusMessage(
+        res.compile_result?.success
+          ? 'LaTeX repaired and recompiled.'
+          : 'Repair finished, but compilation still reported errors.',
+      );
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        setErrorBanner(err instanceof Error ? err.message : 'AI repair failed.');
       }
     } finally {
       setIsBusy(false);
@@ -279,6 +343,12 @@ export function App({ api = studioApi }: AppProps) {
       setIsBusy(false);
     }
   };
+
+  const pdfPreviewUrl = compileResult?.artifact_id
+    ? api.getArtifactPdfUrl(compileResult.artifact_id)
+    : null;
+  const isSinglePageStrategy =
+    form.documentType === 'cover_letter' || form.strategy !== 'master_cv';
 
   return (
     <div className="flex h-screen flex-col bg-surface-base text-text-primary">
@@ -326,11 +396,11 @@ export function App({ api = studioApi }: AppProps) {
                 }`}
               >
                 <Code2 className="h-3.5 w-3.5" />
-                2. LaTeX &amp; Compile
+                2. LaTeX &amp; Preview
               </button>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {statusMessage && (
                 <span
                   role="status"
@@ -343,6 +413,34 @@ export function App({ api = studioApi }: AppProps) {
 
               {activeTab === 'latex' && (
                 <>
+                  <div
+                    role="group"
+                    aria-label="Workspace layout mode"
+                    className="hidden items-center gap-0.5 rounded-lg bg-surface-elevated p-0.5 sm:flex"
+                  >
+                    {(
+                      [
+                        { id: 'editor', icon: Code2, label: 'Editor only' },
+                        { id: 'split', icon: Columns2, label: 'Split view' },
+                        { id: 'preview', icon: Eye, label: 'Preview only' },
+                      ] as const
+                    ).map(({ id, icon: Icon, label }) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-label={label}
+                        onClick={() => setSplitMode(id)}
+                        className={`inline-flex h-7 w-7 items-center justify-center rounded-md transition-colors ${
+                          splitMode === id
+                            ? 'bg-surface-panel text-text-primary shadow-xs'
+                            : 'text-text-muted hover:text-text-primary'
+                        }`}
+                      >
+                        <Icon className="h-3.5 w-3.5" />
+                      </button>
+                    ))}
+                  </div>
+
                   <button
                     type="button"
                     disabled={isBusy || !latexCode.trim()}
@@ -401,81 +499,92 @@ export function App({ api = studioApi }: AppProps) {
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-auto p-4">
-            {activeTab === 'blueprint' ? (
-              <div className="flex h-full flex-col gap-3">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-sm font-semibold text-text-primary">
-                      Stage 1 Tagged Blueprint
-                    </h2>
-                    <p className="text-xs text-text-muted">
-                      Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]` selections before generating LaTeX.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={isBusy || !blueprint.trim()}
-                    onClick={() => void handleGenerateLatexFromBlueprint()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
-                  >
-                    Generate LaTeX from Blueprint
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <textarea
-                  aria-label="Reasoner blueprint editor"
-                  value={blueprint}
-                  onChange={(e) => setBlueprint(e.target.value)}
-                  placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
-                  className="min-h-[360px] flex-1 resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-                />
-              </div>
-            ) : (
-              <div className="flex h-full flex-col gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
+          {activeTab === 'blueprint' ? (
+            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4">
+              <div className="flex items-center justify-between">
+                <div>
                   <h2 className="text-sm font-semibold text-text-primary">
-                    LaTeX Source
+                    Stage 1 Tagged Blueprint
                   </h2>
-                  {compileResult && (
-                    <div className="flex items-center gap-2 text-xs">
-                      <span
-                        className={`rounded-full px-2.5 py-0.5 font-medium ${
-                          compileResult.success
-                            ? 'bg-emerald-500/15 text-emerald-400'
-                            : 'bg-red-500/15 text-red-400'
-                        }`}
-                      >
-                        {compileResult.success ? 'Compiled' : 'Compile Failed'}
-                      </span>
-                      {compileResult.page_count !== null && (
-                        <span
-                          className={`rounded-full px-2.5 py-0.5 font-medium ${
-                            compileResult.page_overflow
-                              ? 'bg-red-500/15 text-red-400'
-                              : 'bg-surface-elevated text-text-secondary'
-                          }`}
-                        >
-                          {compileResult.page_count} page
-                          {compileResult.page_count === 1 ? '' : 's'}
-                          {compileResult.page_overflow ? ' (Overflow!)' : ''}
-                        </span>
-                      )}
-                    </div>
-                  )}
+                  <p className="text-xs text-text-muted">
+                    Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]` selections before
+                    generating LaTeX.
+                  </p>
                 </div>
-
-                <textarea
-                  aria-label="LaTeX source editor"
-                  value={latexCode}
-                  onChange={(e) => setLatexCode(e.target.value)}
-                  placeholder="Generated LaTeX code will appear here..."
-                  className="min-h-[360px] flex-1 resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
-                />
+                <button
+                  type="button"
+                  disabled={isBusy || !blueprint.trim()}
+                  onClick={() => void handleGenerateLatexFromBlueprint()}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:opacity-40"
+                >
+                  Generate LaTeX from Blueprint
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
-            )}
-          </div>
+
+              <textarea
+                aria-label="Reasoner blueprint editor"
+                value={blueprint}
+                onChange={(e) => setBlueprint(e.target.value)}
+                placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
+                className="min-h-[360px] flex-1 resize-none rounded-xl border border-border-subtle bg-surface-panel p-4 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
+              />
+            </div>
+          ) : (
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+              <div
+                className={`grid min-h-0 flex-1 gap-3 overflow-hidden p-3 ${
+                  splitMode === 'split' ? 'grid-cols-1 xl:grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                {splitMode !== 'preview' && (
+                  <div className="flex min-h-0 flex-col overflow-hidden rounded-xl border border-border-subtle bg-surface-panel">
+                    <div className="flex items-center justify-between border-b border-border-subtle px-3 py-2">
+                      <span className="text-xs font-semibold text-text-primary">
+                        LaTeX Source (CodeMirror 6)
+                      </span>
+                      <span className="text-[11px] text-text-muted">
+                        Ctrl+Enter to recompile
+                      </span>
+                    </div>
+                    <div className="min-h-0 flex-1">
+                      <LatexEditor
+                        value={latexCode}
+                        onChange={setLatexCode}
+                        diagnostics={compileResult?.diagnostics ?? []}
+                        isDark={isDark}
+                        readOnly={isBusy}
+                        focusRequest={focusRequest}
+                        onCompileShortcut={() => void handleCompile()}
+                      />
+                    </div>
+                  </div>
+                )}
+
+                {splitMode !== 'editor' && (
+                  <PdfPreview
+                    pdfUrl={pdfPreviewUrl}
+                    pageCount={compileResult?.page_count ?? null}
+                    pageOverflow={Boolean(compileResult?.page_overflow)}
+                    isSinglePageStrategy={isSinglePageStrategy}
+                    compileSuccess={compileResult ? compileResult.success : null}
+                  />
+                )}
+              </div>
+
+              <DiagnosticsDrawer
+                compileResult={compileResult}
+                fixFeedback={fixFeedback}
+                onChangeFixFeedback={setFixFeedback}
+                onRunFix={() => void handleFixWithAi()}
+                onJumpToLine={(line) =>
+                  setFocusRequest((prev) => ({ line, seq: (prev?.seq ?? 0) + 1 }))
+                }
+                isBusy={isBusy}
+                hasLatex={Boolean(latexCode.trim())}
+              />
+            </div>
+          )}
         </main>
       </div>
     </div>
