@@ -94,9 +94,13 @@ def _to_strategy_schema(resolution: StrategyResolution) -> StrategyResolutionSch
     return StrategyResolutionSchema(
         strategy=resolution.strategy,
         cultural_standard=resolution.cultural_standard,
+        resolved_language=resolution.resolved_language,
+        company_type=resolution.company_type,
+        origin_country=resolution.origin_country,
         rationale=resolution.rationale,
         company_summary=resolution.company_summary,
         sources=list(resolution.sources),
+        corpus_precedent=resolution.corpus_precedent,
     )
 
 
@@ -297,6 +301,7 @@ class DocumentStudioService:
             language=req.language,
         )
         active_strategy = resolution.strategy
+        active_language = resolution.resolved_language
         resolved_role = _resolve_role(req.role, active_strategy)
         strategy_context = format_strategy_context_block(resolution)
         job_description = _build_job_description(
@@ -307,7 +312,7 @@ class DocumentStudioService:
             strategy_context=strategy_context,
         )
         sanitized = sanitize_professional_data(
-            professional_data, active_strategy, target_language=req.language
+            professional_data, active_strategy, target_language=active_language
         )
 
         target_doc: DocumentType = (
@@ -319,7 +324,7 @@ class DocumentStudioService:
             professional_data=sanitized,
             strategy=active_strategy,
             document_type=target_doc,
-            target_language=req.language,
+            target_language=active_language,
             keep_alive=keep_alive,
         )
 
@@ -329,7 +334,7 @@ class DocumentStudioService:
             blueprint=blueprint,
             resolved_role=resolved_role,
             job_description_used=job_description,
-            language=req.language,
+            language=active_language,
             strategy=active_strategy,
             document_type=target_doc,
             strategy_resolution=_to_strategy_schema(resolution),
@@ -433,6 +438,7 @@ class DocumentStudioService:
     ) -> Iterator[str]:
         doc_label = "Resume" if doc_type == "resume" else "Cover Letter"
         active_strategy = ctx.resolution.strategy
+        active_language = ctx.resolution.resolved_language
         strategy_schema = _to_strategy_schema(ctx.resolution)
         strategy_context = format_strategy_context_block(ctx.resolution)
 
@@ -457,7 +463,7 @@ class DocumentStudioService:
             professional_data=ctx.sanitized,
             strategy=active_strategy,
             document_type=doc_type,
-            target_language=ctx.req.language,
+            target_language=active_language,
             keep_alive=models.warm_keep_alive,
         )
         if doc_type == "resume":
@@ -468,7 +474,7 @@ class DocumentStudioService:
             blueprint=blueprint,
             resolved_role=ctx.resolved_role,
             job_description_used=doc_jd,
-            language=ctx.req.language,
+            language=active_language,
             strategy=active_strategy,
             document_type=doc_type,
             strategy_resolution=strategy_schema,
@@ -492,7 +498,7 @@ class DocumentStudioService:
             document_type=doc_type,
             strategy=active_strategy,
             profile_photo_filename=photo_for_doc,
-            target_language=ctx.req.language,
+            target_language=active_language,
             keep_alive=coder_keep_alive,
         )
         cleaned_latex = self._compiler.strip_latex_metadata(
@@ -515,7 +521,7 @@ class DocumentStudioService:
             CompileLatexRequest(
                 latex_code=cleaned_latex,
                 document_type=doc_type,
-                language=ctx.req.language,
+                language=active_language,
                 strategy=active_strategy,
                 role=ctx.resolved_role,
                 company=ctx.req.company,
@@ -576,7 +582,9 @@ class DocumentStudioService:
                     strategy_context=format_strategy_context_block(resolution),
                 ),
                 sanitized=sanitize_professional_data(
-                    professional_data, resolution.strategy, target_language=req.language
+                    professional_data,
+                    resolution.strategy,
+                    target_language=resolution.resolved_language,
                 ),
                 prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
             )

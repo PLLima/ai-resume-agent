@@ -22,17 +22,30 @@ RequestedStrategyType = Literal[
     "generalist_online_resume",
 ]
 CulturalStandardType = Literal["anglo_saxon", "continental"]
+ResolvedLanguageCode = Literal["en", "fr", "pt-br"]
+CompanyType = Literal[
+    "startup",
+    "midsize",
+    "multinational",
+    "quant_ib",
+    "local_corporate",
+    "unknown",
+]
 ProfilePhotoType = Literal["ProfilePhoto.jpg", "ProfilePhoto_light.jpg"]
 
 
 class StrategyResolutionSchema(BaseModel):
-    """Web-grounded resolution of resume strategy tier and cultural standard."""
+    """Web-grounded resolution of resume strategy tier, language, and cultural standard."""
 
     strategy: StrategyType
     cultural_standard: CulturalStandardType
+    resolved_language: ResolvedLanguageCode = "en"
+    company_type: CompanyType = "unknown"
+    origin_country: str = ""
     rationale: str
     company_summary: str = ""
     sources: list[str] = Field(default_factory=list)
+    corpus_precedent: str = ""
 
 
 class ResolveStrategyRequest(BaseModel):
@@ -41,7 +54,7 @@ class ResolveStrategyRequest(BaseModel):
     company: str = "unknown-company"
     role: str = ""
     country: str = "unknown-country"
-    language: str = Field(default="en", min_length=2, max_length=16)
+    language: str = Field(default="auto", min_length=2, max_length=16)
     job_description: str = ""
     strategy: RequestedStrategyType = "auto"
 
@@ -73,7 +86,7 @@ class GenerateRequest(BaseModel):
 
     document_type: DocumentType = "resume"
     document_mode: DocumentMode | None = None
-    language: str = Field(default="en", min_length=2, max_length=16)
+    language: str = Field(default="auto", min_length=2, max_length=16)
     strategy: RequestedStrategyType = "auto"
     role: str | None = None
     company: str = "unknown-company"

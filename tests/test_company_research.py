@@ -1,5 +1,6 @@
 """
-Unit tests for web-grounded company research and automatic strategy classification.
+Unit tests for web-grounded company research, company-type classification,
+automatic language inference, and cultural-standard resolution.
 """
 
 import unittest
@@ -7,17 +8,19 @@ import unittest
 import httpx
 
 from src.utils.company_research import (
+    CompanyProfile,
     CompanyResearchClient,
     StrategyResolution,
+    detect_text_language,
     format_strategy_context_block,
 )
 
 
 class TestCompanyResearchAndStrategy(unittest.TestCase):
-    """Test cases for Wikipedia/DuckDuckGo lookups and Anglo-Saxon vs. Continental rules."""
+    """Test cases for Wikipedia/DuckDuckGo lookups, language inference, and CV standards."""
 
-    def test_wikipedia_lookup_classifies_french_firm_as_continental(self) -> None:
-        """Verify European/French corporate firm resolves to Continental standard."""
+    def test_wikipedia_lookup_classifies_french_firm_as_continental_fr(self) -> None:
+        """Verify European/French corporate firm resolves to Continental standard and FR."""
 
         def _handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
@@ -44,22 +47,27 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
             client = CompanyResearchClient(http_client=http)
             res = client.resolve_strategy(
                 company="Dassault Systèmes",
-                role="C++ Software Engineer Intern",
+                role="Ingénieur C++",
                 country="France",
                 requested_strategy="auto",
-                language="fr",
+                language="auto",
             )
 
         self.assertEqual(res.strategy, "targeted_resume")
         self.assertEqual(res.cultural_standard, "continental")
+        self.assertEqual(res.resolved_language, "fr")
+        self.assertEqual(res.company_type, "multinational")
+        self.assertEqual(res.origin_country, "France")
         self.assertIn("French multinational software", res.company_summary)
         self.assertEqual(
             res.sources,
             ("https://en.wikipedia.org/wiki/Dassault_Syst%C3%A8mes",),
         )
 
-    def test_quant_fund_or_us_multinational_in_eu_resolves_to_anglo_saxon(self) -> None:
-        """Verify quant funds and top US multinationals in Paris use Anglo-Saxon standard."""
+    def test_quant_fund_and_us_multinational_in_eu_resolve_to_anglo_saxon_en(
+        self,
+    ) -> None:
+        """Verify quant funds and US multinationals in EU resolve to Anglo-Saxon and EN."""
 
         def _offline(_request: httpx.Request) -> httpx.Response:
             raise httpx.ConnectError("offline")
@@ -71,49 +79,104 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
                 role="Quantitative Developer Intern",
                 country="France",
                 requested_strategy="auto",
+                language="auto",
             )
             us_tech_res = client.resolve_strategy(
                 company="Amazon",
                 role="SDE Intern",
                 country="Germany",
                 requested_strategy="auto",
+                language="auto",
             )
 
         self.assertEqual(quant_res.cultural_standard, "anglo_saxon")
+        self.assertEqual(quant_res.resolved_language, "en")
+        self.assertEqual(quant_res.company_type, "quant_ib")
         self.assertEqual(us_tech_res.cultural_standard, "anglo_saxon")
+        self.assertEqual(us_tech_res.resolved_language, "en")
+        self.assertEqual(us_tech_res.company_type, "multinational")
 
-    def test_duckduckgo_fallback_classifies_unknown_quant_firm_from_web_brief(self) -> None:
-        """Verify DuckDuckGo fallback drives classification when Wikipedia has no match."""
+    def test_duckduckgo_lite_fallback_classifies_startup_and_infers_jd_language(
+        self,
+    ) -> None:
+        """Verify DuckDuckGo Lite HTML snippets classify startups missing from Wikipedia."""
 
         def _handler(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
             if "wikipedia.org" in url:
-                return httpx.Response(200, json=["ApexQuant", []])
-            if "duckduckgo.com" in url:
-                return httpx.Response(
-                    200,
-                    json={
-                        "AbstractText": (
-                            "ApexQuant is a quantitative hedge fund and proprietary "
-                            "trading firm operating across London and Paris."
-                        ),
-                        "AbstractURL": "https://example.com/apexquant",
-                    },
+                return httpx.Response(200, json=["NovaPulse", []])
+            if "api.duckduckgo.com" in url:
+                return httpx.Response(200, json={"AbstractText": ""})
+            if "lite.duckduckgo.com" in url:
+                html_body = (
+                    "<table><tr><td>"
+                    "<a class='result-link' href='https://novapulse.ai/about'>NovaPulse</a>"
+                    "</td></tr><tr><td class='result-snippet'>"
+                    "NovaPulse is a Series A AI startup founded in Paris building "
+                    "developer tooling for distributed teams."
+                    "</td></tr></table>"
                 )
+                return httpx.Response(200, text=html_body)
             return httpx.Response(404)
 
         with httpx.Client(transport=httpx.MockTransport(_handler)) as http:
             client = CompanyResearchClient(http_client=http)
-            res = client.resolve_strategy(
-                company="ApexQuant",
-                role="Quant Researcher",
+            en_startup = client.resolve_strategy(
+                company="NovaPulse",
+                role="Founding Systems Engineer",
                 country="France",
+                job_description=(
+                    "We are looking for a systems engineering intern. "
+                    "Responsibilities include working with our team on low-latency services."
+                ),
                 requested_strategy="auto",
+                language="auto",
+            )
+            fr_startup = client.resolve_strategy(
+                company="NovaPulse",
+                role="Ingénieur Systèmes",
+                country="France",
+                job_description=(
+                    "Nous recherchons un ingénieur stage césure au sein de notre équipe. "
+                    "Missions : développement backend et maîtrise des systèmes distribués."
+                ),
+                requested_strategy="auto",
+                language="auto",
             )
 
-        self.assertEqual(res.cultural_standard, "anglo_saxon")
-        self.assertIn("quantitative hedge fund", res.company_summary)
-        self.assertEqual(res.sources, ("https://example.com/apexquant",))
+        self.assertEqual(en_startup.company_type, "startup")
+        self.assertEqual(en_startup.resolved_language, "en")
+        self.assertEqual(en_startup.cultural_standard, "anglo_saxon")
+        self.assertEqual(en_startup.sources, ("https://novapulse.ai/about",))
+
+        self.assertEqual(fr_startup.company_type, "startup")
+        self.assertEqual(fr_startup.resolved_language, "fr")
+        self.assertEqual(fr_startup.cultural_standard, "continental")
+
+    def test_detect_text_language_and_brazil_auto_inference(self) -> None:
+        """Verify EN/FR/PT-BR text language detection and Brazil local inference."""
+        self.assertEqual(
+            detect_text_language(
+                "Estamos buscando um estagiário de engenharia com experiência em Python. "
+                "Requisitos e responsabilidades da vaga na nossa equipe."
+            ),
+            "pt-br",
+        )
+        self.assertIsNone(detect_text_language("short"))
+
+        def _offline(_request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("offline")
+
+        with httpx.Client(transport=httpx.MockTransport(_offline)) as http:
+            client = CompanyResearchClient(http_client=http)
+            br_res = client.resolve_strategy(
+                company="Banco Local",
+                role="Engenheiro de Software",
+                country="Brazil",
+                language="auto",
+            )
+        self.assertEqual(br_res.resolved_language, "pt-br")
+        self.assertEqual(br_res.cultural_standard, "continental")
 
     def test_baseline_tiers_preserve_explicit_strategy_and_format_context(self) -> None:
         """Verify explicit baseline tiers keep their rules and format context blocks cleanly."""
@@ -142,23 +205,33 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
                 role="",
                 country="France",
                 requested_strategy="master_cv",
-                language="en",
+                language="pt-br",
             )
 
         self.assertEqual(gen_en.cultural_standard, "anglo_saxon")
+        self.assertEqual(gen_en.resolved_language, "en")
         self.assertEqual(gen_fr.cultural_standard, "continental")
+        self.assertEqual(gen_fr.resolved_language, "fr")
         self.assertEqual(master.cultural_standard, "continental")
+        self.assertEqual(master.resolved_language, "pt-br")
 
         block = format_strategy_context_block(
             StrategyResolution(
                 strategy="targeted_resume",
                 cultural_standard="anglo_saxon",
+                resolved_language="en",
                 rationale="US multinational.",
-                company_summary="Global cloud provider.",
-                sources=(),
+                company_profile=CompanyProfile(
+                    company_type="multinational",
+                    origin_country="US",
+                    summary="Global cloud provider.",
+                    sources=(),
+                ),
             )
         )
+        self.assertIn("Resolved Target Language: en", block)
         self.assertIn("ANGLO-SAXON STANDARD", block)
+        self.assertIn("Employer Profile: multinational (Origin: US)", block)
         self.assertIn("Company Web Brief: Global cloud provider.", block)
 
 

@@ -15,7 +15,11 @@ from src.api.app import create_app
 from src.api.service import DocumentStudioService
 from src.config import Config
 from src.utils.cloudinary_client import CloudinaryUploadResult
-from src.utils.company_research import StrategyResolution
+from src.utils.company_research import (
+    CompanyProfile,
+    StrategyResolution,
+    normalize_explicit_language,
+)
 from src.utils.pdf_compiler import PDFCompiler
 
 _SAMPLE_ONE_PAGE_TEX = (
@@ -101,20 +105,27 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.mock_github_deploy.is_configured.return_value = True
         self.mock_github_deploy.trigger_portfolio_deploy.return_value = True
 
-        mock_research = MagicMock()
-        mock_research.resolve_strategy.side_effect = (
-            lambda **kwargs: StrategyResolution(
+        def _resolve_mock(**kwargs: Any) -> StrategyResolution:
+            lang = normalize_explicit_language(str(kwargs.get("language", "auto")))
+            return StrategyResolution(
                 strategy=(
                     "targeted_resume"
                     if kwargs.get("requested_strategy", "auto") == "auto"
                     else kwargs["requested_strategy"]
                 ),
                 cultural_standard="anglo_saxon",
+                resolved_language=lang if lang is not None else "en",
                 rationale="Resolved Anglo-Saxon standard for test company.",
-                company_summary="Test company web brief.",
-                sources=("https://en.wikipedia.org/wiki/Stripe",),
+                company_profile=CompanyProfile(
+                    company_type="multinational",
+                    origin_country="US",
+                    summary="Test company web brief.",
+                    sources=("https://en.wikipedia.org/wiki/Stripe",),
+                ),
             )
-        )
+
+        mock_research = MagicMock()
+        mock_research.resolve_strategy.side_effect = _resolve_mock
 
         self.service = DocumentStudioService(
             db_factory=lambda: self.mock_db,
@@ -369,13 +380,15 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 "company": "Stripe",
                 "role": "Backend Engineer",
                 "country": "Ireland",
-                "language": "en",
+                "language": "auto",
             },
         )
         self.assertEqual(resolve_resp.status_code, 200)
         resolve_body = resolve_resp.json()
         self.assertEqual(resolve_body["strategy"], "targeted_resume")
         self.assertEqual(resolve_body["cultural_standard"], "anglo_saxon")
+        self.assertEqual(resolve_body["resolved_language"], "en")
+        self.assertEqual(resolve_body["company_type"], "multinational")
         self.assertEqual(resolve_body["company_summary"], "Test company web brief.")
 
         stream_resp = self.client.post(
