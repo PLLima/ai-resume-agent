@@ -15,6 +15,7 @@ from src.api.app import create_app
 from src.api.service import DocumentStudioService
 from src.config import Config
 from src.utils.cloudinary_client import CloudinaryUploadResult
+from src.utils.company_research import StrategyResolution
 from src.utils.pdf_compiler import PDFCompiler
 
 _SAMPLE_ONE_PAGE_TEX = (
@@ -100,6 +101,21 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.mock_github_deploy.is_configured.return_value = True
         self.mock_github_deploy.trigger_portfolio_deploy.return_value = True
 
+        mock_research = MagicMock()
+        mock_research.resolve_strategy.side_effect = (
+            lambda **kwargs: StrategyResolution(
+                strategy=(
+                    "targeted_resume"
+                    if kwargs.get("requested_strategy", "auto") == "auto"
+                    else kwargs["requested_strategy"]
+                ),
+                cultural_standard="anglo_saxon",
+                rationale="Resolved Anglo-Saxon standard for test company.",
+                company_summary="Test company web brief.",
+                sources=("https://en.wikipedia.org/wiki/Stripe",),
+            )
+        )
+
         self.service = DocumentStudioService(
             db_factory=lambda: self.mock_db,
             reasoner_factory=lambda: self.mock_reasoner,
@@ -107,6 +123,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
             compiler=PDFCompiler(output_dir=tmp_dir),
             cloudinary_client=self.mock_cloudinary,
             github_deploy_client=self.mock_github_deploy,
+            company_research_client=mock_research,
         )
         self.client = TestClient(create_app(self.service))
 
@@ -236,7 +253,17 @@ class TestDocumentStudioAPI(unittest.TestCase):
         event_names = [name for name, _ in events]
         self.assertEqual(
             event_names,
-            ["status", "blueprint", "status", "latex", "status", "compiled", "done"],
+            [
+                "status",
+                "strategy",
+                "status",
+                "blueprint",
+                "status",
+                "latex",
+                "status",
+                "compiled",
+                "done",
+            ],
         )
 
         # Shared model keeps weights warm after Stage 1 and unloads after Stage 2
@@ -251,6 +278,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
         compiled_payload = dict(events)["compiled"]
         self.assertTrue(compiled_payload["success"])
         self.assertEqual(compiled_payload["page_count"], 1)
+        self.assertEqual(compiled_payload["document_type"], "resume")
 
         # Save the compiled artifact to Cloudinary + MongoDB
         save_resp = self.client.post(
@@ -332,6 +360,55 @@ class TestDocumentStudioAPI(unittest.TestCase):
             )
         self.assertEqual(fallback_resp.status_code, 200)
         self.assertFalse(fallback_resp.json()["portfolio_deploy_triggered"])
+
+    def test_strategy_resolve_endpoint_and_dual_both_stream_mode(self) -> None:
+        """Verify /api/strategy/resolve and document_mode='both' keep shared model warm."""
+        resolve_resp = self.client.post(
+            "/api/strategy/resolve",
+            json={
+                "company": "Stripe",
+                "role": "Backend Engineer",
+                "country": "Ireland",
+                "language": "en",
+            },
+        )
+        self.assertEqual(resolve_resp.status_code, 200)
+        resolve_body = resolve_resp.json()
+        self.assertEqual(resolve_body["strategy"], "targeted_resume")
+        self.assertEqual(resolve_body["cultural_standard"], "anglo_saxon")
+        self.assertEqual(resolve_body["company_summary"], "Test company web brief.")
+
+        stream_resp = self.client.post(
+            "/api/pipeline/stream",
+            json={
+                "document_mode": "both",
+                "language": "en",
+                "strategy": "auto",
+                "role": "Backend Engineer",
+                "company": "Stripe",
+                "country": "Ireland",
+                "job_description": "Build payment infrastructure.",
+            },
+        )
+        self.assertEqual(stream_resp.status_code, 200)
+        events = _parse_sse_events(stream_resp.text)
+
+        compiled_events = [data for name, data in events if name == "compiled"]
+        self.assertEqual(
+            [item["document_type"] for item in compiled_events],
+            ["resume", "cover_letter"],
+        )
+
+        # All 4 calls run sequentially keeping weights warm until the final Cover Letter Coder call
+        coder_calls = self.mock_coder.generate_latex.call_args_list
+        self.assertEqual(len(coder_calls), 2)
+        self.assertEqual(coder_calls[0].kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
+        self.assertEqual(coder_calls[1].kwargs["keep_alive"], 0)
+        # Anglo-Saxon resume automatically excludes profile photo and passes standard context
+        self.assertIn("NONE", coder_calls[0].kwargs["profile_photo_filename"])
+        self.assertIn("ANGLO-SAXON STANDARD", coder_calls[0].kwargs["filtered_content"])
+        # Cover letter must NEVER receive a profile photo filename
+        self.assertIsNone(coder_calls[1].kwargs["profile_photo_filename"])
 
 
 if __name__ == "__main__":

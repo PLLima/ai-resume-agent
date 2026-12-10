@@ -7,13 +7,43 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 DocumentType = Literal["resume", "cover_letter"]
+DocumentMode = Literal["resume", "cover_letter", "both"]
 StrategyType = Literal[
     "targeted_resume",
     "networking_resume",
     "master_cv",
     "generalist_online_resume",
 ]
+RequestedStrategyType = Literal[
+    "auto",
+    "targeted_resume",
+    "networking_resume",
+    "master_cv",
+    "generalist_online_resume",
+]
+CulturalStandardType = Literal["anglo_saxon", "continental"]
 ProfilePhotoType = Literal["ProfilePhoto.jpg", "ProfilePhoto_light.jpg"]
+
+
+class StrategyResolutionSchema(BaseModel):
+    """Web-grounded resolution of resume strategy tier and cultural standard."""
+
+    strategy: StrategyType
+    cultural_standard: CulturalStandardType
+    rationale: str
+    company_summary: str = ""
+    sources: list[str] = Field(default_factory=list)
+
+
+class ResolveStrategyRequest(BaseModel):
+    """Input payload for resolving company strategy and cultural standard via web research."""
+
+    company: str = "unknown-company"
+    role: str = ""
+    country: str = "unknown-country"
+    language: str = Field(default="en", min_length=2, max_length=16)
+    job_description: str = ""
+    strategy: RequestedStrategyType = "auto"
 
 
 class DiagnosticSchema(BaseModel):
@@ -42,8 +72,9 @@ class GenerateRequest(BaseModel):
     """Input payload for full pipeline execution or Stage 1 blueprint generation."""
 
     document_type: DocumentType = "resume"
+    document_mode: DocumentMode | None = None
     language: str = Field(default="en", min_length=2, max_length=16)
-    strategy: StrategyType = "targeted_resume"
+    strategy: RequestedStrategyType = "auto"
     role: str | None = None
     company: str = "unknown-company"
     country: str = "unknown-country"
@@ -62,6 +93,7 @@ class BlueprintResponse(BaseModel):
     language: str
     strategy: StrategyType
     document_type: DocumentType
+    strategy_resolution: StrategyResolutionSchema | None = None
 
 
 class CompileLatexRequest(BaseModel):

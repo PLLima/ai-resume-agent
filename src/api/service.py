@@ -9,6 +9,7 @@ import os
 import shutil
 import uuid
 from collections.abc import Callable, Iterator
+from dataclasses import dataclass
 from typing import Any
 
 from src.agents.coder import CoderAgent
@@ -18,17 +19,25 @@ from src.api.schemas import (
     CompileLatexRequest,
     CompileResponse,
     DiagnosticSchema,
+    DocumentType,
     FixLatexRequest,
     GenerateLatexRequest,
     GenerateRequest,
     HealthResponse,
     LatexGenerationResponse,
+    ResolveStrategyRequest,
     SaveDocumentRequest,
     SaveDocumentResponse,
+    StrategyResolutionSchema,
 )
 from src.config import Config
 from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
+from src.utils.company_research import (
+    CompanyResearchClient,
+    StrategyResolution,
+    format_strategy_context_block,
+)
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import CompileResult, PDFCompiler
@@ -63,15 +72,91 @@ def _resolve_role(role: str | None, strategy: str) -> str:
 
 
 def _build_job_description(
-    role: str, company: str, country: str, raw_jd: str
+    role: str,
+    company: str,
+    country: str,
+    raw_jd: str,
+    strategy_context: str = "",
 ) -> str:
     target_role = (
         f"{role.replace('-', ' ').title()} at {company.title()} in {country.title()}"
     )
+    sections = [f"Target Context: {target_role}"]
+    if strategy_context.strip():
+        sections.append(strategy_context.strip())
     cleaned_jd = raw_jd.strip()
     if cleaned_jd:
-        return f"Target Context: {target_role}\n\n{cleaned_jd}"
-    return target_role
+        sections.append(cleaned_jd)
+    return "\n\n".join(sections)
+
+
+def _to_strategy_schema(resolution: StrategyResolution) -> StrategyResolutionSchema:
+    return StrategyResolutionSchema(
+        strategy=resolution.strategy,
+        cultural_standard=resolution.cultural_standard,
+        rationale=resolution.rationale,
+        company_summary=resolution.company_summary,
+        sources=list(resolution.sources),
+    )
+
+
+def _resolve_target_documents(req: GenerateRequest) -> list[DocumentType]:
+    mode = req.document_mode or req.document_type
+    if mode == "both":
+        return ["resume", "cover_letter"]
+    return [mode]
+
+
+def _resolve_photo_for_document(
+    doc_type: DocumentType,
+    resolution: StrategyResolution,
+    requested_photo: str | None,
+) -> str | None:
+    if doc_type == "cover_letter":
+        return None
+    if requested_photo is not None:
+        return requested_photo
+    if resolution.cultural_standard == "anglo_saxon":
+        return "NONE (Anglo-Saxon standard excludes profile photo)"
+    return None
+
+
+@dataclass(frozen=True)
+class _StudioIntegrations:
+    """Bundled external service clients injected into DocumentStudioService."""
+
+    cloudinary: CloudinaryClient
+    github_deploy: GitHubDeployClient
+    company_research: CompanyResearchClient
+
+
+@dataclass(frozen=True)
+class _StreamContext:
+    """Immutable shared context across all documents in a single SSE pipeline run."""
+
+    req: GenerateRequest
+    resolution: StrategyResolution
+    resolved_role: str
+    base_job_description: str
+    sanitized: dict[str, Any]
+    prof_id: str | None
+
+
+@dataclass(frozen=True)
+class _StageModels:
+    """Instantiated Reasoner and Coder agents plus warm keep_alive policy."""
+
+    reasoner: ReasonerAgent
+    coder: CoderAgent
+    warm_keep_alive: float | str
+
+
+@dataclass
+class _StreamProgress:
+    """Mutable cross-document progress tracked during a single SSE stream run."""
+
+    resume_blueprint: str = ""
+    all_succeeded: bool = True
 
 
 class DocumentStudioService:
@@ -89,14 +174,24 @@ class DocumentStudioService:
         compiler: PDFCompiler | None = None,
         cloudinary_client: CloudinaryClient | None = None,
         github_deploy_client: GitHubDeployClient | None = None,
+        company_research_client: CompanyResearchClient | None = None,
     ):
-        self._cloudinary = (
-            cloudinary_client if cloudinary_client is not None else CloudinaryClient()
-        )
-        self._github_deploy = (
-            github_deploy_client
-            if github_deploy_client is not None
-            else GitHubDeployClient()
+        self._integrations = _StudioIntegrations(
+            cloudinary=(
+                cloudinary_client
+                if cloudinary_client is not None
+                else CloudinaryClient()
+            ),
+            github_deploy=(
+                github_deploy_client
+                if github_deploy_client is not None
+                else GitHubDeployClient()
+            ),
+            company_research=(
+                company_research_client
+                if company_research_client is not None
+                else CompanyResearchClient()
+            ),
         )
         self._db_factory = db_factory if db_factory is not None else self._default_db
         self._reasoner_factory = (
@@ -110,8 +205,8 @@ class DocumentStudioService:
 
     def _default_db(self) -> DatabaseClient:
         cleanup = (
-            self._cloudinary.delete_document_by_url
-            if self._cloudinary.is_configured()
+            self._integrations.cloudinary.delete_document_by_url
+            if self._integrations.cloudinary.is_configured()
             else None
         )
         return DatabaseClient(cloudinary_cleanup=cleanup)
@@ -154,8 +249,8 @@ class DocumentStudioService:
             coder_think=Config.CODER_THINK,
             ollama_num_ctx=Config.OLLAMA_NUM_CTX,
             pdflatex_available=shutil.which("pdflatex") is not None,
-            cloudinary_configured=self._cloudinary.is_configured(),
-            github_deploy_configured=self._github_deploy.is_configured(),
+            cloudinary_configured=self._integrations.cloudinary.is_configured(),
+            github_deploy_configured=self._integrations.github_deploy.is_configured(),
         )
 
     def get_artifact_pdf_path(self, artifact_id: str) -> str:
@@ -165,13 +260,27 @@ class DocumentStudioService:
             raise ArtifactNotFoundError(f"Compiled PDF artifact not found: {artifact_id}")
         return pdf_path
 
+    def resolve_strategy(
+        self, req: ResolveStrategyRequest
+    ) -> StrategyResolutionSchema:
+        """Resolve strategy tier, cultural standard, and company brief via web research."""
+        resolution = self._integrations.company_research.resolve_strategy(
+            company=req.company,
+            role=req.role,
+            country=req.country,
+            job_description=req.job_description,
+            requested_strategy=req.strategy,
+            language=req.language,
+        )
+        return _to_strategy_schema(resolution)
+
     def run_stage1_blueprint(
         self,
         req: GenerateRequest,
         *,
         keep_alive: float | str | None = 0,
     ) -> BlueprintResponse:
-        """Fetch and sanitize MongoDB data, then run Stage 1 (Reasoner)."""
+        """Fetch and sanitize MongoDB data, resolve strategy, and run Stage 1 (Reasoner)."""
         db_client = self._db_factory()
         professional_data = db_client.get_professional_data(req.professional_id)
         if not professional_data:
@@ -179,20 +288,37 @@ class DocumentStudioService:
                 "No professional data found in MongoDB."
             )
 
-        resolved_role = _resolve_role(req.role, req.strategy)
+        resolution = self._integrations.company_research.resolve_strategy(
+            company=req.company,
+            role=req.role or "",
+            country=req.country,
+            job_description=req.job_description,
+            requested_strategy=req.strategy,
+            language=req.language,
+        )
+        active_strategy = resolution.strategy
+        resolved_role = _resolve_role(req.role, active_strategy)
+        strategy_context = format_strategy_context_block(resolution)
         job_description = _build_job_description(
-            resolved_role, req.company, req.country, req.job_description
+            resolved_role,
+            req.company,
+            req.country,
+            req.job_description,
+            strategy_context=strategy_context,
         )
         sanitized = sanitize_professional_data(
-            professional_data, req.strategy, target_language=req.language
+            professional_data, active_strategy, target_language=req.language
         )
 
+        target_doc: DocumentType = (
+            "cover_letter" if req.document_mode == "cover_letter" else req.document_type
+        )
         reasoner = self._reasoner_factory()
         blueprint = reasoner.analyze_and_filter(
             job_description=job_description,
             professional_data=sanitized,
-            strategy=req.strategy,
-            document_type=req.document_type,
+            strategy=active_strategy,
+            document_type=target_doc,
             target_language=req.language,
             keep_alive=keep_alive,
         )
@@ -204,8 +330,9 @@ class DocumentStudioService:
             resolved_role=resolved_role,
             job_description_used=job_description,
             language=req.language,
-            strategy=req.strategy,
-            document_type=req.document_type,
+            strategy=active_strategy,
+            document_type=target_doc,
+            strategy_resolution=_to_strategy_schema(resolution),
         )
 
     def compile_latex(self, req: CompileLatexRequest) -> CompileResponse:
@@ -295,28 +422,139 @@ class DocumentStudioService:
             compile_result=compile_response,
         )
 
+    def _stream_single_document(
+        self,
+        ctx: _StreamContext,
+        models: _StageModels,
+        progress: _StreamProgress,
+        doc_type: DocumentType,
+        *,
+        is_last_doc: bool,
+    ) -> Iterator[str]:
+        doc_label = "Resume" if doc_type == "resume" else "Cover Letter"
+        active_strategy = ctx.resolution.strategy
+        strategy_schema = _to_strategy_schema(ctx.resolution)
+        strategy_context = format_strategy_context_block(ctx.resolution)
+
+        yield format_sse_event(
+            "status",
+            {
+                "stage": "reasoner",
+                "document_type": doc_type,
+                "message": f"Running Reasoner for {doc_label}...",
+            },
+        )
+        doc_jd = ctx.base_job_description
+        if doc_type == "cover_letter" and progress.resume_blueprint:
+            doc_jd = (
+                f"{ctx.base_job_description}\n\n"
+                "Aligned Resume Blueprint (keep highlights consistent):\n"
+                f"{progress.resume_blueprint}"
+            )
+
+        blueprint = models.reasoner.analyze_and_filter(
+            job_description=doc_jd,
+            professional_data=ctx.sanitized,
+            strategy=active_strategy,
+            document_type=doc_type,
+            target_language=ctx.req.language,
+            keep_alive=models.warm_keep_alive,
+        )
+        if doc_type == "resume":
+            progress.resume_blueprint = blueprint
+
+        blueprint_payload = BlueprintResponse(
+            professional_id=ctx.prof_id,
+            blueprint=blueprint,
+            resolved_role=ctx.resolved_role,
+            job_description_used=doc_jd,
+            language=ctx.req.language,
+            strategy=active_strategy,
+            document_type=doc_type,
+            strategy_resolution=strategy_schema,
+        )
+        yield format_sse_event("blueprint", blueprint_payload.model_dump())
+
+        yield format_sse_event(
+            "status",
+            {
+                "stage": "coder",
+                "document_type": doc_type,
+                "message": f"Generating LaTeX for {doc_label}...",
+            },
+        )
+        coder_keep_alive: float | str = 0 if is_last_doc else models.warm_keep_alive
+        photo_for_doc = _resolve_photo_for_document(
+            doc_type, ctx.resolution, ctx.req.profile_photo
+        )
+        raw_latex = models.coder.generate_latex(
+            filtered_content=f"{strategy_context}\n\n{blueprint}",
+            document_type=doc_type,
+            strategy=active_strategy,
+            profile_photo_filename=photo_for_doc,
+            target_language=ctx.req.language,
+            keep_alive=coder_keep_alive,
+        )
+        cleaned_latex = self._compiler.strip_latex_metadata(
+            self._compiler.clean_latex_code(raw_latex)
+        )
+        yield format_sse_event(
+            "latex",
+            {"document_type": doc_type, "latex_code": cleaned_latex},
+        )
+
+        yield format_sse_event(
+            "status",
+            {
+                "stage": "compiler",
+                "document_type": doc_type,
+                "message": f"Compiling {doc_label} PDF with pdflatex...",
+            },
+        )
+        compile_response = self.compile_latex(
+            CompileLatexRequest(
+                latex_code=cleaned_latex,
+                document_type=doc_type,
+                language=ctx.req.language,
+                strategy=active_strategy,
+                role=ctx.resolved_role,
+                company=ctx.req.company,
+                country=ctx.req.country,
+            )
+        )
+        progress.all_succeeded = progress.all_succeeded and compile_response.success
+        compiled_payload = compile_response.model_dump()
+        compiled_payload["document_type"] = doc_type
+        yield format_sse_event("compiled", compiled_payload)
+
     def stream_full_pipeline(self, req: GenerateRequest) -> Iterator[str]:
         """
-        Execute Stage 1 -> Stage 2 -> pdflatex compilation while yielding SSE
-        progress frames for live UI feedback.
+        Execute strategy research + Stage 1 -> Stage 2 -> pdflatex compilation for
+        resume, cover_letter, or both simultaneously while yielding SSE frames.
         """
         try:
             yield format_sse_event(
                 "status",
                 {
-                    "stage": "reasoner",
-                    "message": "Fetching career profile and running Reasoner...",
+                    "stage": "strategy",
+                    "message": "Researching company profile and determining strategy...",
                 },
             )
-            reasoner = self._reasoner_factory()
-            coder = self._coder_factory()
-            shared_model = reasoner.model_name == coder.model_name
-            stage1_keep_alive: float | str = (
-                Config.OLLAMA_KEEP_ALIVE if shared_model else 0
+            resolution = self._integrations.company_research.resolve_strategy(
+                company=req.company,
+                role=req.role or "",
+                country=req.country,
+                job_description=req.job_description,
+                requested_strategy=req.strategy,
+                language=req.language,
+            )
+            yield format_sse_event(
+                "strategy", _to_strategy_schema(resolution).model_dump()
             )
 
-            db_client = self._db_factory()
-            professional_data = db_client.get_professional_data(req.professional_id)
+            professional_data = self._db_factory().get_professional_data(
+                req.professional_id
+            )
             if not professional_data:
                 yield format_sse_event(
                     "error",
@@ -324,79 +562,52 @@ class DocumentStudioService:
                 )
                 return
 
-            resolved_role = _resolve_role(req.role, req.strategy)
-            job_description = _build_job_description(
-                resolved_role, req.company, req.country, req.job_description
-            )
-            sanitized = sanitize_professional_data(
-                professional_data, req.strategy, target_language=req.language
-            )
-
-            blueprint = reasoner.analyze_and_filter(
-                job_description=job_description,
-                professional_data=sanitized,
-                strategy=req.strategy,
-                document_type=req.document_type,
-                target_language=req.language,
-                keep_alive=stage1_keep_alive,
-            )
-
+            resolved_role = _resolve_role(req.role, resolution.strategy)
             raw_prof_id = professional_data.get("_id")
-            blueprint_payload = BlueprintResponse(
-                professional_id=(
-                    str(raw_prof_id) if raw_prof_id is not None else None
-                ),
-                blueprint=blueprint,
+            ctx = _StreamContext(
+                req=req,
+                resolution=resolution,
                 resolved_role=resolved_role,
-                job_description_used=job_description,
-                language=req.language,
-                strategy=req.strategy,
-                document_type=req.document_type,
+                base_job_description=_build_job_description(
+                    resolved_role,
+                    req.company,
+                    req.country,
+                    req.job_description,
+                    strategy_context=format_strategy_context_block(resolution),
+                ),
+                sanitized=sanitize_professional_data(
+                    professional_data, resolution.strategy, target_language=req.language
+                ),
+                prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
             )
-            yield format_sse_event("blueprint", blueprint_payload.model_dump())
 
-            yield format_sse_event(
-                "status",
-                {
-                    "stage": "coder",
-                    "message": "Generating LaTeX document...",
-                },
+            reasoner = self._reasoner_factory()
+            coder = self._coder_factory()
+            warm_keep_alive: float | str = (
+                Config.OLLAMA_KEEP_ALIVE
+                if reasoner.model_name == coder.model_name
+                else 0
             )
-            raw_latex = coder.generate_latex(
-                filtered_content=blueprint,
-                document_type=req.document_type,
-                strategy=req.strategy,
-                profile_photo_filename=req.profile_photo,
-                target_language=req.language,
-                keep_alive=0,
+            models = _StageModels(
+                reasoner=reasoner,
+                coder=coder,
+                warm_keep_alive=warm_keep_alive,
             )
-            cleaned_latex = self._compiler.strip_latex_metadata(
-                self._compiler.clean_latex_code(raw_latex)
-            )
-            yield format_sse_event("latex", {"latex_code": cleaned_latex})
+            target_docs = _resolve_target_documents(req)
+            progress = _StreamProgress()
 
-            yield format_sse_event(
-                "status",
-                {
-                    "stage": "compiler",
-                    "message": "Compiling PDF with pdflatex...",
-                },
-            )
-            compile_response = self.compile_latex(
-                CompileLatexRequest(
-                    latex_code=cleaned_latex,
-                    document_type=req.document_type,
-                    language=req.language,
-                    strategy=req.strategy,
-                    role=resolved_role,
-                    company=req.company,
-                    country=req.country,
+            for idx, doc_type in enumerate(target_docs):
+                yield from self._stream_single_document(
+                    ctx,
+                    models,
+                    progress,
+                    doc_type,
+                    is_last_doc=idx == len(target_docs) - 1,
                 )
-            )
-            yield format_sse_event("compiled", compile_response.model_dump())
+
             yield format_sse_event(
                 "done",
-                {"success": compile_response.success},
+                {"success": progress.all_succeeded, "document_types": target_docs},
             )
         except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
             yield format_sse_event("error", {"message": str(exc)})
@@ -407,8 +618,8 @@ class DocumentStudioService:
 
         uploaded = False
         pdf_url = pdf_path
-        if req.upload_to_cloudinary and self._cloudinary.is_configured():
-            upload_result = self._cloudinary.upload_document(
+        if req.upload_to_cloudinary and self._integrations.cloudinary.is_configured():
+            upload_result = self._integrations.cloudinary.upload_document(
                 pdf_path,
                 document_type=req.document_type,
                 language=req.language,
@@ -452,12 +663,14 @@ class DocumentStudioService:
                 req.strategy == "generalist_online_resume",
                 uploaded,
                 req.trigger_portfolio_deploy,
-                self._github_deploy.is_configured(),
+                self._integrations.github_deploy.is_configured(),
             )
         )
         if should_trigger_deploy:
             try:
-                deploy_triggered = self._github_deploy.trigger_portfolio_deploy()
+                deploy_triggered = (
+                    self._integrations.github_deploy.trigger_portfolio_deploy()
+                )
             except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
                 logger.warning(
                     "Saved resume '%s', but failed to trigger portfolio redeploy: %s",

@@ -16,8 +16,10 @@ from src.api.schemas import (
     GenerateRequest,
     HealthResponse,
     LatexGenerationResponse,
+    ResolveStrategyRequest,
     SaveDocumentRequest,
     SaveDocumentResponse,
+    StrategyResolutionSchema,
 )
 from src.api.service import (
     ArtifactNotFoundError,
@@ -60,6 +62,10 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
     @api.get("/api/health", response_model=HealthResponse)
     def health_check() -> HealthResponse:
         return studio.get_health()
+
+    @api.post("/api/strategy/resolve", response_model=StrategyResolutionSchema)
+    def resolve_strategy(req: ResolveStrategyRequest) -> StrategyResolutionSchema:
+        return studio.resolve_strategy(req)
 
     @api.post("/api/pipeline/blueprint", response_model=BlueprintResponse)
     def generate_blueprint(req: GenerateRequest) -> BlueprintResponse:
