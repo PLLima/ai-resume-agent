@@ -22,6 +22,26 @@ from src.utils.company_research import (
     normalize_explicit_language,
 )
 
+_ANGLO_MARKET_COUNTRIES: frozenset[str] = frozenset(
+    {
+        "us",
+        "usa",
+        "united states",
+        "united states of america",
+        "uk",
+        "united kingdom",
+        "england",
+        "scotland",
+        "london",
+        "canada",
+        "australia",
+        "new zealand",
+        "ireland",
+        "singapore",
+        "hong kong",
+    }
+)
+
 _BASELINE_TEMPLATES: frozenset[str] = frozenset(
     {
         "master_cv",
@@ -144,15 +164,34 @@ def _country_matches(target_country: str, doc_country: str) -> bool:
     return t_norm == d_norm
 
 
+@dataclass(frozen=True)
+class _TaggedDoc:
+    """Historical corpus record paired with its collection kind."""
+
+    doc: dict[str, Any]
+    is_resume: bool
+
+
+@dataclass(frozen=True)
+class _PrecedentTally:
+    """Aggregated language and resume-only cultural-standard votes."""
+
+    top_lang: ResolvedLanguage | None
+    top_std: CulturalStandard | None
+    top_std_count: int
+    total_std_votes: int
+
+
 def _collect_precedent_votes(
-    docs: list[dict[str, Any]],
+    docs: list[_TaggedDoc],
     query: CorpusQuery,
-) -> tuple[list[dict[str, Any]], str]:
-    company_hits: list[dict[str, Any]] = []
-    region_hits: list[dict[str, Any]] = []
+) -> tuple[list[_TaggedDoc], str]:
+    company_hits: list[_TaggedDoc] = []
+    region_hits: list[_TaggedDoc] = []
     role_tokens = _tokenize(query.role)
 
-    for doc in docs:
+    for item in docs:
+        doc = item.doc
         if _is_baseline_doc(doc):
             continue
         meta = doc.get("metadata")
@@ -163,11 +202,11 @@ def _collect_precedent_votes(
         doc_role = str(meta.get("targetRole") or "")
 
         if _company_matches(query.company, doc_company):
-            company_hits.append(doc)
+            company_hits.append(item)
         elif _country_matches(query.country, doc_country):
             overlap = role_tokens & _tokenize(doc_role)
             if overlap or not role_tokens:
-                region_hits.append(doc)
+                region_hits.append(item)
 
     if company_hits:
         return (company_hits, "company")
@@ -176,22 +215,32 @@ def _collect_precedent_votes(
     return ([], "")
 
 
-def _tally_precedents(
-    matched_docs: list[dict[str, Any]],
-) -> tuple[ResolvedLanguage | None, CulturalStandard | None]:
+def _tally_precedents(matched_docs: list[_TaggedDoc]) -> _PrecedentTally:
     lang_votes: Counter[ResolvedLanguage] = Counter()
     std_votes: Counter[CulturalStandard] = Counter()
-    for doc in matched_docs:
-        meta = doc.get("metadata") or {}
+    for item in matched_docs:
+        meta = item.doc.get("metadata") or {}
         doc_lang = _normalize_doc_language(meta.get("targetLanguage"))
         if doc_lang is not None:
             lang_votes[doc_lang] += 1
-        doc_std = detect_latex_standard(_extract_raw_latex(doc))
-        if doc_std is not None:
-            std_votes[doc_std] += 1
+        # Only resumes define Continental (photo + Interests) vs. Anglo-Saxon layout;
+        # cover letters omit photos/Interests by rule and must never skew CV standard votes.
+        if item.is_resume:
+            doc_std = detect_latex_standard(_extract_raw_latex(item.doc))
+            if doc_std is not None:
+                std_votes[doc_std] += 1
     top_lang = lang_votes.most_common(1)[0][0] if lang_votes else None
-    top_std = std_votes.most_common(1)[0][0] if std_votes else None
-    return (top_lang, top_std)
+    if std_votes:
+        top_std, top_std_count = std_votes.most_common(1)[0]
+        total_std_votes = sum(std_votes.values())
+    else:
+        top_std, top_std_count, total_std_votes = None, 0, 0
+    return _PrecedentTally(
+        top_lang=top_lang,
+        top_std=top_std,
+        top_std_count=top_std_count,
+        total_std_votes=total_std_votes,
+    )
 
 
 def calibrate_resolution_with_corpus(
@@ -201,13 +250,17 @@ def calibrate_resolution_with_corpus(
 ) -> StrategyResolution:
     """
     Calibrate a fresh web-researched StrategyResolution using historical MongoDB
-    application documents. Fresh web + JD signals retain priority when strong;
-    historical company/region precedents break ties and annotate provenance.
+    application documents. Fresh web + JD signals retain priority when strong,
+    while weak web signals OR strong same-company resume consensus (>= 2 docs,
+    >= 75% agreement outside strict Anglo-Saxon markets) calibrate CV standard.
     """
     if resolution.strategy in {"master_cv", "generalist_online_resume"}:
         return resolution
 
-    all_docs = [*corpus.resumes, *corpus.cover_letters]
+    all_docs: list[_TaggedDoc] = [
+        *(_TaggedDoc(doc=doc, is_resume=True) for doc in corpus.resumes),
+        *(_TaggedDoc(doc=doc, is_resume=False) for doc in corpus.cover_letters),
+    ]
     if not all_docs:
         return resolution
 
@@ -215,7 +268,7 @@ def calibrate_resolution_with_corpus(
     if not matched_docs:
         return resolution
 
-    top_lang, top_std = _tally_precedents(matched_docs)
+    tally = _tally_precedents(matched_docs)
     weak_web = all(
         (
             resolution.company_type == "unknown",
@@ -223,35 +276,54 @@ def calibrate_resolution_with_corpus(
             not resolution.company_summary,
         )
     )
+    strong_company_std_consensus = all(
+        (
+            tally.top_std_count >= 2,
+            tally.total_std_votes > 0,
+            (tally.top_std_count / max(tally.total_std_votes, 1)) >= 0.75,
+            query.country.strip().lower() not in _ANGLO_MARKET_COUNTRIES,
+        )
+    )
 
     calibrated_lang = resolution.resolved_language
     calibrated_std = resolution.cultural_standard
+    calibrated_rationale = resolution.rationale
     actions: list[str] = []
 
     should_calibrate_lang = all(
         (
             normalize_explicit_language(query.requested_language) is None,
             detect_text_language(query.job_description) is None,
-            top_lang is not None,
+            tally.top_lang is not None,
             match_scope == "company",
-            top_lang != calibrated_lang,
+            tally.top_lang != calibrated_lang,
         )
     )
-    if should_calibrate_lang and top_lang is not None:
-        calibrated_lang = top_lang
-        actions.append(f"language->{top_lang.upper()}")
+    if should_calibrate_lang and tally.top_lang is not None:
+        calibrated_lang = tally.top_lang
+        actions.append(f"language->{tally.top_lang.upper()}")
 
     should_calibrate_std = all(
         (
-            top_std is not None,
+            tally.top_std is not None,
             match_scope == "company",
-            weak_web,
-            top_std != calibrated_std,
+            weak_web or strong_company_std_consensus,
+            tally.top_std != calibrated_std,
         )
     )
-    if should_calibrate_std and top_std is not None:
-        calibrated_std = top_std
-        actions.append(f"standard->{top_std}")
+    if should_calibrate_std and tally.top_std is not None:
+        calibrated_std = tally.top_std
+        actions.append(f"standard->{tally.top_std}")
+        std_label = (
+            "Continental (photo + Interests)"
+            if tally.top_std == "continental"
+            else "Anglo-Saxon (no photo)"
+        )
+        calibrated_rationale = (
+            f"Calibrated to {std_label} from {tally.top_std_count}/"
+            f"{tally.total_std_votes} past approved resume(s) for "
+            f"'{query.company.strip()}'. {resolution.rationale}"
+        ).strip()
 
     scope_label = (
         f"'{query.company.strip()}'"
@@ -259,10 +331,10 @@ def calibrate_resolution_with_corpus(
         else f"similar {query.country.strip()} roles"
     )
     parts = [f"{len(matched_docs)} past doc(s) for {scope_label}"]
-    if top_lang is not None:
-        parts.append(f"lang={top_lang.upper()}")
-    if top_std is not None:
-        parts.append(f"std={top_std}")
+    if tally.top_lang is not None:
+        parts.append(f"lang={tally.top_lang.upper()}")
+    if tally.top_std is not None:
+        parts.append(f"std={tally.top_std}")
     prefix = f"Calibrated ({', '.join(actions)}) from " if actions else "Cross-checked with "
     precedent_note = f"{prefix}{' | '.join(parts)}."
 
@@ -270,6 +342,7 @@ def calibrate_resolution_with_corpus(
         resolution,
         resolved_language=calibrated_lang,
         cultural_standard=calibrated_std,
+        rationale=calibrated_rationale,
         corpus_precedent=precedent_note,
     )
 

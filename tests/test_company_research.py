@@ -305,6 +305,58 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
         self.assertEqual(pub.company_type, "public_institution")
         self.assertEqual(pub.cultural_standard, "continental")
 
+    def test_french_multinational_mentioning_us_subsidiary_stays_french_continental(
+        self,
+    ) -> None:
+        """
+        Regression test (BNP Paribas): a French firm headquartered in Paris whose
+        Wikipedia summary mentions US subsidiaries in a later sentence must resolve
+        to origin_country='France' and cultural_standard='continental', never 'US'.
+        """
+        bnp_extract = (
+            "BNP Paribas is a French multinational universal bank and financial "
+            "services holding company headquartered in Paris. It was founded in 2000 "
+            "from the merger of Banque Nationale de Paris and Paribas. The group also "
+            "had a presence in the United States through its subsidiaries Bank of the West."
+        )
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "action=opensearch" in url:
+                return httpx.Response(200, json=["BNP Paribas", ["BNP Paribas"]])
+            if "/page/summary/" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "extract": bnp_extract,
+                        "content_urls": {
+                            "desktop": {
+                                "page": "https://en.wikipedia.org/wiki/BNP_Paribas"
+                            }
+                        },
+                    },
+                )
+            return httpx.Response(404)
+
+        with httpx.Client(transport=httpx.MockTransport(_handler)) as http:
+            client = CompanyResearchClient(http_client=http)
+            res = client.resolve_strategy(
+                company="BNP Paribas",
+                role="Stage - Data Scientist H/F",
+                country="France",
+                job_description=(
+                    "Nous recherchons un stagiaire Data Scientist au sein de notre "
+                    "équipe à Paris. Missions : modélisation et analyse de données."
+                ),
+                requested_strategy="auto",
+                language="auto",
+            )
+
+        self.assertEqual(res.origin_country, "France")
+        self.assertEqual(res.company_type, "multinational")
+        self.assertEqual(res.cultural_standard, "continental")
+        self.assertEqual(res.resolved_language, "fr")
+
 
 if __name__ == "__main__":
     unittest.main()

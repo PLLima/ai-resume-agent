@@ -349,14 +349,54 @@ _ORIGIN_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
         re.compile(r"\b(dutch|netherlands|amsterdam|rotterdam)\b", re.IGNORECASE),
     ),
     (
+        "Belgium",
+        re.compile(r"\b(belgian|belgium|brussels|antwerp)\b", re.IGNORECASE),
+    ),
+    (
+        "Italy",
+        re.compile(r"\b(italian|italy|milan|rome|turin)\b", re.IGNORECASE),
+    ),
+    (
+        "Spain",
+        re.compile(r"\b(spanish|spain|madrid|barcelona)\b", re.IGNORECASE),
+    ),
+    (
+        "Sweden",
+        re.compile(r"\b(swedish|sweden|stockholm|gothenburg)\b", re.IGNORECASE),
+    ),
+    (
         "Ireland",
         re.compile(r"\b(irish|ireland|dublin)\b", re.IGNORECASE),
     ),
+    (
+        "Canada",
+        re.compile(r"\b(canadian|canada|toronto|montreal|vancouver)\b", re.IGNORECASE),
+    ),
+    (
+        "Australia",
+        re.compile(r"\b(australian|australia|sydney|melbourne)\b", re.IGNORECASE),
+    ),
+)
+
+_HQ_CLAUSE_RE = re.compile(
+    r"\b(?:headquartered|based)\s+in\s+([^.;]+)",
+    re.IGNORECASE,
 )
 
 _ANGLO_ORIGINS: frozenset[str] = frozenset({"US", "UK", "Ireland", "Canada", "Australia"})
 _CONTINENTAL_ORIGINS: frozenset[str] = frozenset(
-    {"France", "Germany", "Switzerland", "Netherlands", "Belgium", "Luxembourg"}
+    {
+        "France",
+        "Germany",
+        "Switzerland",
+        "Netherlands",
+        "Belgium",
+        "Luxembourg",
+        "Italy",
+        "Spain",
+        "Sweden",
+        "Brazil",
+    }
 )
 
 _PLACEHOLDER_COMPANIES: frozenset[str] = frozenset(
@@ -785,15 +825,41 @@ class CompanyResearchClient:
         return "targeted_resume"
 
     @staticmethod
-    def _detect_origin_country(company_lower: str, summary: str) -> str:
+    def _earliest_origin_match(text: str) -> str:
+        best_pos: int | None = None
+        best_origin = ""
+        for candidate_origin, pattern in _ORIGIN_PATTERNS:
+            match = pattern.search(text)
+            if match is not None and (best_pos is None or match.start() < best_pos):
+                best_pos = match.start()
+                best_origin = candidate_origin
+        return best_origin
+
+    @classmethod
+    def _detect_origin_country(cls, company_lower: str, summary: str) -> str:
         if _matches_any(company_lower, _US_UK_MULTINATIONALS) or _matches_any(
             company_lower, _MBB_STRATEGY_CONSULTANCIES
         ):
             return "US"
-        for candidate_origin, pattern in _ORIGIN_PATTERNS:
-            if pattern.search(summary):
-                return candidate_origin
-        return ""
+        if not summary:
+            return ""
+
+        first_sentence = re.split(r"(?<=[.!?])\s+", summary.strip(), maxsplit=1)[0]
+        for hq_match in _HQ_CLAUSE_RE.finditer(first_sentence):
+            origin = cls._earliest_origin_match(hq_match.group(1))
+            if origin:
+                return origin
+
+        first_origin = cls._earliest_origin_match(first_sentence)
+        if first_origin:
+            return first_origin
+
+        for hq_match in _HQ_CLAUSE_RE.finditer(summary):
+            origin = cls._earliest_origin_match(hq_match.group(1))
+            if origin:
+                return origin
+
+        return cls._earliest_origin_match(summary)
 
     @staticmethod
     def _detect_company_type(

@@ -173,6 +173,72 @@ class TestDocumentCorpusAdvisor(unittest.TestCase):
         self.assertIn("Madame, Monsieur", exemplar)
         self.assertNotIn("Dear Hiring Team", exemplar)
 
+    def test_strong_company_resume_consensus_calibrates_standard_and_ignores_cover_letters(
+        self,
+    ) -> None:
+        """
+        Verify >= 2 unanimous same-company resumes calibrate standard cleanly, and
+        cover letters (which never carry photos/Interests) do not skew CV standard votes.
+        """
+        bnp_resume = {
+            "metadata": {
+                "targetLanguage": "fr",
+                "targetCompany": "BNP Paribas",
+                "targetCountry": "France",
+                "targetRole": "Data Scientist H/F",
+                "templateUsed": "targeted_resume",
+            },
+            "finalOutput": {"rawLatexCode": _CONTINENTAL_LATEX},
+        }
+        bnp_cl = {
+            "metadata": {
+                "targetLanguage": "fr",
+                "targetCompany": "BNP Paribas",
+                "targetCountry": "France",
+                "targetRole": "Data Scientist H/F",
+                "templateUsed": "cover_letter",
+            },
+            "finalOutput": {"rawLatexCode": _FR_COVER_LETTER_LATEX},
+        }
+        corpus = HistoricalCorpus(
+            resumes=(bnp_resume, bnp_resume),
+            cover_letters=(bnp_cl, bnp_cl, bnp_cl, bnp_cl),
+        )
+        mismatched = StrategyResolution(
+            strategy="targeted_resume",
+            cultural_standard="anglo_saxon",
+            resolved_language="fr",
+            rationale="Heuristics guessed Anglo-Saxon.",
+            company_profile=CompanyProfile(
+                company_type="multinational",
+                origin_country="US",
+                summary="Multinational bank.",
+            ),
+        )
+        query = CorpusQuery(
+            company="BNP Paribas",
+            role="Stage - Data Scientist H/F",
+            country="France",
+            job_description="Nous recherchons un stagiaire Data Scientist.",
+        )
+
+        calibrated = calibrate_resolution_with_corpus(mismatched, query, corpus)
+        self.assertEqual(calibrated.cultural_standard, "continental")
+        self.assertIn("Calibrated (standard->continental)", calibrated.corpus_precedent)
+        self.assertIn("std=continental", calibrated.corpus_precedent)
+        self.assertIn("2/2 past approved resume(s)", calibrated.rationale)
+
+        # In an explicit Anglo-Saxon market (UK/US), corporate consensus from France
+        # must NOT override the strict Anglo-Saxon market rule.
+        uk_query = CorpusQuery(
+            company="BNP Paribas",
+            role="Data Scientist Intern",
+            country="UK",
+            job_description="We are looking for a data science intern in London.",
+        )
+        uk_preserved = calibrate_resolution_with_corpus(mismatched, uk_query, corpus)
+        self.assertEqual(uk_preserved.cultural_standard, "anglo_saxon")
+
 
 if __name__ == "__main__":
     unittest.main()
