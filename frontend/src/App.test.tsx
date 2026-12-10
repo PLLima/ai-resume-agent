@@ -958,4 +958,117 @@ describe('App Studio Workspace', () => {
     expect(batchSummary).toHaveTextContent(/Batch \(0\/2\):/i);
     expect(batchSummary.querySelector('.animate-spin')).toBeNull();
   });
+
+  it('converts all drafted Stage 1 blueprints to LaTeX in one batch via Generate Both / Generate All LaTeX', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    stubPdfFetch();
+
+    vi.spyOn(api, 'generateBlueprint')
+      .mockResolvedValueOnce({
+        professional_id: 'prof-1',
+        blueprint: '### Resume Blueprint\n- **Python** & **C++**',
+        resolved_role: 'Quant Analyst',
+        job_description_used: '',
+        language: 'en',
+        strategy: 'targeted_resume',
+        document_type: 'resume',
+      })
+      .mockResolvedValueOnce({
+        professional_id: 'prof-1',
+        blueprint: '### Cover Letter Blueprint\n- Opening hook',
+        resolved_role: 'Quant Analyst',
+        job_description_used: '',
+        language: 'en',
+        strategy: 'targeted_resume',
+        document_type: 'cover_letter',
+      });
+
+    const streamLatexSpy = vi
+      .spyOn(api, 'streamGenerateLatex')
+      .mockImplementation(async (payload, onEvent) => {
+        const isCl = payload.document_type === 'cover_letter';
+        onEvent({
+          event: 'latex',
+          data: {
+            document_type: payload.document_type,
+            language: payload.language,
+            latex_code: isCl
+              ? '\\documentclass{article}\\begin{document}CL\\end{document}'
+              : '\\documentclass{article}\\begin{document}CV\\end{document}',
+          },
+        });
+        onEvent({
+          event: 'compiled',
+          data: {
+            document_type: payload.document_type,
+            language: payload.language,
+            artifact_id: isCl ? 'art-cl-batch' : 'art-res-batch',
+            success: true,
+            pdf_path: isCl ? 'output/cl.pdf' : 'output/res.pdf',
+            tex_path: isCl ? 'output/cl.tex' : 'output/res.tex',
+            sanitized_latex: isCl
+              ? '\\documentclass{article}\\begin{document}CL\\end{document}'
+              : '\\documentclass{article}\\begin{document}CV\\end{document}',
+            log_output: 'OK',
+            diagnostics: [],
+            page_count: 1,
+            page_overflow: false,
+          },
+        });
+        onEvent({
+          event: 'done',
+          data: { success: true, document_types: [payload.document_type] },
+        });
+      });
+
+    render(<App api={api} />);
+
+    await user.click(screen.getByRole('button', { name: /^Cover Letter$/i }));
+    await user.type(screen.getByLabelText(/Job Title/i), 'Quant Analyst');
+    await user.type(screen.getByLabelText(/Company/i), 'JPMorganChase');
+    await user.type(screen.getByLabelText(/Country/i), 'France');
+    await user.type(
+      screen.getByLabelText(/Job Description & Context/i),
+      'Quantitative risk modeling.',
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: /Stage 1 Only: Draft Blueprints/i }),
+    );
+
+    const generateBothBtn = await screen.findByRole('button', {
+      name: /Generate Both LaTeX/i,
+    });
+    expect(
+      screen.getByRole('button', { name: /Generate LaTeX \(Resume\)/i }),
+    ).toBeInTheDocument();
+
+    await user.click(generateBothBtn);
+
+    await waitFor(() => {
+      expect(streamLatexSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(streamLatexSpy).toHaveBeenNthCalledWith(
+      1,
+      expect.objectContaining({ document_type: 'resume' }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    expect(streamLatexSpy).toHaveBeenNthCalledWith(
+      2,
+      expect.objectContaining({ document_type: 'cover_letter' }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+
+    await waitFor(() => {
+      expect(
+        screen.getByRole('button', { name: /^Save Both$/i }),
+      ).toBeEnabled();
+    });
+    expect(
+      screen.getByText(/Compiled Resume, Cover Letter PDFs from blueprints\./i),
+    ).toBeInTheDocument();
+  });
 });

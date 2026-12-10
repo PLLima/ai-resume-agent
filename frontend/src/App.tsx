@@ -826,61 +826,87 @@ export function App({ api = studioApi }: AppProps) {
 
   const currentDoc = docs[activeSlot];
 
+  const streamStage2ForSlot = async (
+    targetSlot: WorkspaceSlotKey,
+    signal: AbortSignal,
+    options?: { switchToLatexOnOutput?: boolean },
+  ): Promise<{ compiledOk: boolean; hadError: boolean }> => {
+    const slotDoc = docs[targetSlot];
+    const slotResolution = slotDoc.strategyResolution ?? strategyResolution;
+    const slotLabel = getSlotDisplayLabel(targetSlot);
+    const switchToLatex = options?.switchToLatexOnOutput ?? true;
+    let hadError = false;
+    let compiledOk = true;
+
+    updateDoc(targetSlot, (prev) => ({ ...prev, status: 'running' }));
+    setStatusMessage(`Running Stage 2 (Coder) for ${slotLabel}...`);
+
+    await api.streamGenerateLatex(
+      {
+        blueprint: slotDoc.blueprint,
+        document_type: getSlotDocumentType(targetSlot),
+        language: getSlotLanguage(targetSlot, resolvedAppLanguage),
+        strategy: slotResolution?.strategy ?? effectiveStrategy,
+        role: effectiveRole,
+        company: effectiveCompany,
+        country: effectiveCountry,
+        cultural_standard: slotResolution?.cultural_standard ?? null,
+        compile_pdf: true,
+        provider,
+      },
+      (evt) => {
+        if (evt.event === 'status') {
+          setStatusMessage(evt.data.message);
+        } else if (evt.event === 'latex') {
+          updateDoc(targetSlot, (prev) => ({
+            ...prev,
+            latexCode: evt.data.latex_code,
+            saveResult: null,
+          }));
+          if (switchToLatex) {
+            setActiveTab('latex');
+          }
+        } else if (evt.event === 'compiled') {
+          compiledOk = evt.data.success;
+          applyCompileOutcome(targetSlot, evt.data);
+          updateDoc(targetSlot, (prev) => ({
+            ...prev,
+            status: evt.data.success ? 'ready' : 'error',
+          }));
+          if (switchToLatex) {
+            setActiveTab('latex');
+          }
+        } else if (evt.event === 'done') {
+          compiledOk = evt.data.success;
+          setStatusMessage(
+            evt.data.success
+              ? `${slotLabel} LaTeX compiled.`
+              : `${slotLabel} compiled with LaTeX errors.`,
+          );
+        } else if (evt.event === 'error') {
+          hadError = true;
+          compiledOk = false;
+          updateDoc(targetSlot, (prev) => ({ ...prev, status: 'error' }));
+          setStatusMessage('LaTeX generation failed.');
+          setErrorBanner(evt.data.message);
+          void loadHealth();
+        }
+      },
+      signal,
+    );
+
+    return { compiledOk, hadError };
+  };
+
   const handleGenerateLatexFromBlueprint = async () => {
     if (!currentDoc.blueprint.trim()) {
       return;
     }
     const targetSlot = activeSlot;
-    const slotResolution = currentDoc.strategyResolution ?? strategyResolution;
-    const slotLabel = getSlotDisplayLabel(targetSlot);
     const controller = startOperation();
-    setStatusMessage(`Running Stage 2 (Coder) for ${slotLabel}...`);
     try {
-      let hadError = false;
-      await api.streamGenerateLatex(
-        {
-          blueprint: currentDoc.blueprint,
-          document_type: getSlotDocumentType(targetSlot),
-          language: getSlotLanguage(targetSlot, resolvedAppLanguage),
-          strategy: slotResolution?.strategy ?? effectiveStrategy,
-          role: effectiveRole,
-          company: effectiveCompany,
-          country: effectiveCountry,
-          cultural_standard: slotResolution?.cultural_standard ?? null,
-          compile_pdf: true,
-          provider,
-        },
-        (evt) => {
-          if (evt.event === 'status') {
-            setStatusMessage(evt.data.message);
-          } else if (evt.event === 'latex') {
-            updateDoc(targetSlot, (prev) => ({
-              ...prev,
-              latexCode: evt.data.latex_code,
-              saveResult: null,
-            }));
-            setActiveTab('latex');
-          } else if (evt.event === 'compiled') {
-            applyCompileOutcome(targetSlot, evt.data);
-            updateDoc(targetSlot, (prev) => ({
-              ...prev,
-              status: evt.data.success ? 'ready' : 'error',
-            }));
-            setActiveTab('latex');
-          } else if (evt.event === 'done') {
-            setStatusMessage(
-              evt.data.success
-                ? `${slotLabel} LaTeX compiled.`
-                : `${slotLabel} compiled with LaTeX errors.`,
-            );
-          } else if (evt.event === 'error') {
-            hadError = true;
-            updateDoc(targetSlot, (prev) => ({ ...prev, status: 'error' }));
-            setStatusMessage('LaTeX generation failed.');
-            setErrorBanner(evt.data.message);
-            void loadHealth();
-          }
-        },
+      const { hadError } = await streamStage2ForSlot(
+        targetSlot,
         controller.signal,
       );
       if (!hadError) {
@@ -890,6 +916,70 @@ export function App({ api = studioApi }: AppProps) {
       if ((err as Error).name !== 'AbortError') {
         updateDoc(targetSlot, (prev) => ({ ...prev, status: 'error' }));
         setStatusMessage('LaTeX generation failed.');
+        setErrorBanner(
+          err instanceof Error ? err.message : 'LaTeX generation failed.',
+        );
+        void loadHealth();
+      }
+    } finally {
+      setIsBusy(false);
+    }
+  };
+
+  const handleGenerateAllLatexFromBlueprints = async (
+    targetSlots: WorkspaceSlotKey[],
+  ) => {
+    const validSlots = targetSlots.filter(
+      (key) => docs[key].blueprint.trim().length > 0,
+    );
+    if (validSlots.length === 0) {
+      return;
+    }
+    const controller = startOperation();
+    setActiveBatchSlots(validSlots);
+    activeBatchRef.current = validSlots;
+    setActiveSlot(validSlots[0]);
+    setDocs((prev) => {
+      const next = { ...prev };
+      for (const slot of validSlots) {
+        next[slot] = { ...next[slot], status: 'queued' };
+      }
+      return next;
+    });
+
+    try {
+      let allCompiledOk = true;
+      let anyError = false;
+      for (const slot of validSlots) {
+        if (controller.signal.aborted) {
+          return;
+        }
+        setActiveSlot(slot);
+        const { compiledOk, hadError } = await streamStage2ForSlot(
+          slot,
+          controller.signal,
+          { switchToLatexOnOutput: false },
+        );
+        allCompiledOk = allCompiledOk && compiledOk;
+        if (hadError) {
+          anyError = true;
+          markActiveBatchFailed('LaTeX generation failed.');
+          break;
+        }
+      }
+      if (!anyError) {
+        setActiveSlot(validSlots[0]);
+        setActiveTab('latex');
+        const labels = validSlots.map(getSlotDisplayLabel).join(', ');
+        setStatusMessage(
+          allCompiledOk
+            ? `Compiled ${labels} PDFs from blueprints.`
+            : 'Finished with LaTeX compilation errors on one or more documents.',
+        );
+      }
+    } catch (err) {
+      if ((err as Error).name !== 'AbortError') {
+        markActiveBatchFailed('LaTeX generation failed.');
         setErrorBanner(
           err instanceof Error ? err.message : 'LaTeX generation failed.',
         );
@@ -1113,6 +1203,15 @@ export function App({ api = studioApi }: AppProps) {
         )
       : completedAppSlots.filter((key) =>
           Boolean(docs[key].compileResult?.artifact_id),
+        );
+
+  const readyBlueprintSlots: WorkspaceSlotKey[] =
+    form.workflowMode === 'baseline'
+      ? ALL_BASELINE_LANGUAGES.map(baselineSlotKey).filter(
+          (key) => docs[key].blueprint.trim().length > 0,
+        )
+      : (['resume', 'cover_letter'] as const).filter(
+          (key) => docs[key].blueprint.trim().length > 0,
         );
 
   const relevantBatchKeys: WorkspaceSlotKey[] =
@@ -1475,14 +1574,46 @@ export function App({ api = studioApi }: AppProps) {
                     </p>
                   </div>
                   {!isBusy && (
-                    <button
-                      type="button"
-                      onClick={() => void handleGenerateLatexFromBlueprint()}
-                      className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
-                    >
-                      Generate LaTeX from Blueprint
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {readyBlueprintSlots.length > 1 ? (
+                        <>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleGenerateLatexFromBlueprint()
+                            }
+                            className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-2 text-xs font-medium text-text-primary transition-colors enabled:hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            Generate LaTeX ({getSlotDisplayLabel(activeSlot)})
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleGenerateAllLatexFromBlueprints(
+                                readyBlueprintSlots,
+                              )
+                            }
+                            className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+                          >
+                            {form.workflowMode === 'baseline'
+                              ? `Generate All LaTeX (${readyBlueprintSlots.length})`
+                              : 'Generate Both LaTeX'}
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void handleGenerateLatexFromBlueprint()
+                          }
+                          className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+                        >
+                          Generate LaTeX from Blueprint
+                          <ArrowRight className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   )}
                 </div>
 
