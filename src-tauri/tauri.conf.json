@@ -4,15 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.pllima.ai-resume-architect",
   "build": {
-    "beforeDevCommand": {
-      "script": "npm run dev",
-      "cwd": "../frontend"
-    },
+    "beforeDevCommand": "npm run dev",
     "devUrl": "http://127.0.0.1:5173",
-    "beforeBuildCommand": {
-      "script": "npm run build",
-      "cwd": "../frontend"
-    },
+    "beforeBuildCommand": "npm run build",
     "frontendDist": "../frontend/dist"
   },
   "app": {

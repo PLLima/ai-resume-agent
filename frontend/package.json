@@ -10,9 +10,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
-    "tauri": "tauri",
-    "tauri:dev": "tauri dev -c ../src-tauri/tauri.conf.json",
-    "tauri:build": "tauri build -c ../src-tauri/tauri.conf.json"
+    "tauri": "node scripts/run-tauri.mjs",
+    "tauri:dev": "node scripts/run-tauri.mjs dev",
+    "tauri:build": "node scripts/run-tauri.mjs build"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
