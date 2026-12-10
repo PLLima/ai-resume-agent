@@ -159,14 +159,14 @@ export function DiagnosticsDrawer({
               value={fixFeedback}
               onChange={(e) => onChangeFixFeedback(e.target.value)}
               placeholder="Describe LaTeX fixes, spacing trims, or content edits for the Coder to apply..."
-              className="flex-1 cursor-text resize-none rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed"
+              className="flex-1 cursor-text resize-none rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none disabled:cursor-not-allowed disabled:opacity-50"
             />
             <div className="flex items-center justify-end">
               <button
                 type="button"
                 disabled={isBusy || !hasLatex || !fixFeedback.trim()}
                 onClick={onRunFix}
-                className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+                className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-1.5 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
               >
                 <Wrench className="h-3.5 w-3.5" />
                 Fix with AI &amp; Recompile

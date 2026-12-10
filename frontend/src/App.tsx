@@ -1079,9 +1079,6 @@ export function App({ api = studioApi }: AppProps) {
           Boolean(docs[key].compileResult?.artifact_id),
         );
 
-  const activeSlotResolution: StrategyResolution | null =
-    currentDoc.strategyResolution ?? strategyResolution;
-
   const relevantBatchKeys: WorkspaceSlotKey[] =
     activeBatchSlots.length > 0 &&
     (form.workflowMode === 'baseline'
@@ -1089,6 +1086,15 @@ export function App({ api = studioApi }: AppProps) {
       : activeBatchSlots.every((key) => !isBaselineSlot(key)))
       ? activeBatchSlots
       : [];
+
+  // Never leak another slot's StrategyResolution (e.g., FR showing under PT-BR)
+  // during multi-slot batches while the active slot is still drafting.
+  const activeSlotResolution: StrategyResolution | null =
+    relevantBatchKeys.length > 1
+      ? currentDoc.strategyResolution
+      : currentDoc.strategyResolution ?? strategyResolution;
+
+  const hasBlueprintOutput = currentDoc.blueprint.trim().length > 0;
 
   const batchProcessItems: ProcessItemSummary[] = relevantBatchKeys.map(
     (key) => ({
@@ -1332,7 +1338,7 @@ export function App({ api = studioApi }: AppProps) {
                         type="button"
                         disabled={!currentDoc.latexCode.trim()}
                         onClick={() => void handleCompile()}
-                        className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-3 py-1.5 text-xs font-medium text-text-primary transition-colors enabled:hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Hammer className="h-3.5 w-3.5" />
                         Recompile
@@ -1342,7 +1348,7 @@ export function App({ api = studioApi }: AppProps) {
                         <button
                           type="button"
                           onClick={() => void handleSaveBatch(readyBatchSlots)}
-                          className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-40"
+                          className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-3 py-1.5 text-xs font-semibold text-accent transition-colors enabled:hover:bg-accent/20 disabled:cursor-not-allowed disabled:opacity-45"
                         >
                           <Save className="h-3.5 w-3.5" />
                           {form.workflowMode === 'baseline'
@@ -1355,7 +1361,7 @@ export function App({ api = studioApi }: AppProps) {
                         type="button"
                         disabled={!currentDoc.compileResult?.artifact_id}
                         onClick={() => void handleSaveActive()}
-                        className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
+                        className="inline-flex cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
                       >
                         <Save className="h-3.5 w-3.5" />
                         Save &amp; Publish
@@ -1415,41 +1421,71 @@ export function App({ api = studioApi }: AppProps) {
           )}
 
           {activeTab === 'blueprint' ? (
-            <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="min-w-0">
-                  <h2 className="text-sm font-semibold text-text-primary">
-                    Stage 1 Tagged Blueprint ({getSlotDisplayLabel(activeSlot)})
-                  </h2>
+            hasBlueprintOutput ? (
+              <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3 sm:p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <h2 className="text-sm font-semibold text-text-primary">
+                      Stage 1 Tagged Blueprint ({getSlotDisplayLabel(activeSlot)})
+                    </h2>
+                    <p className="text-xs text-text-muted">
+                      Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]`
+                      selections before generating LaTeX.
+                    </p>
+                  </div>
+                  {!isBusy && (
+                    <button
+                      type="button"
+                      onClick={() => void handleGenerateLatexFromBlueprint()}
+                      className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors enabled:hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-45"
+                    >
+                      Generate LaTeX from Blueprint
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  )}
+                </div>
+
+                <BlueprintViewer
+                  value={currentDoc.blueprint}
+                  readOnly={isBusy}
+                  onChange={(nextValue) =>
+                    updateDoc(activeSlot, (prev) => ({
+                      ...prev,
+                      blueprint: nextValue,
+                    }))
+                  }
+                />
+              </div>
+            ) : isBusy ? (
+              <div
+                data-testid="blueprint-processing-state"
+                className="flex flex-1 flex-col items-center justify-center gap-3 p-6 text-center"
+              >
+                <Loader2 className="h-7 w-7 animate-spin text-accent" />
+                <div className="space-y-1">
+                  <p className="text-sm font-semibold text-text-primary">
+                    {statusMessage ?? `Preparing ${getSlotDisplayLabel(activeSlot)}...`}
+                  </p>
                   <p className="text-xs text-text-muted">
-                    Inspect or adjust `[TARGET MATCH]` and `[SECONDARY ENTRY]`
-                    selections before generating LaTeX.
+                    The Stage 1 blueprint will appear here once the Reasoner completes.
                   </p>
                 </div>
-                {!isBusy && (
-                  <button
-                    type="button"
-                    disabled={!currentDoc.blueprint.trim()}
-                    onClick={() => void handleGenerateLatexFromBlueprint()}
-                    className="inline-flex shrink-0 cursor-pointer select-none items-center gap-1.5 rounded-lg bg-accent px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
-                  >
-                    Generate LaTeX from Blueprint
-                    <ArrowRight className="h-3.5 w-3.5" />
-                  </button>
-                )}
               </div>
-
-              <BlueprintViewer
-                value={currentDoc.blueprint}
-                readOnly={isBusy}
-                onChange={(nextValue) =>
-                  updateDoc(activeSlot, (prev) => ({
-                    ...prev,
-                    blueprint: nextValue,
-                  }))
-                }
-              />
-            </div>
+            ) : (
+              <div
+                data-testid="blueprint-empty-state"
+                className="flex flex-1 flex-col items-center justify-center gap-2.5 p-6 text-center text-text-muted"
+              >
+                <FileText className="h-9 w-9 opacity-35" />
+                <p className="text-sm font-medium text-text-secondary">
+                  Ready to draft a document
+                </p>
+                <p className="max-w-sm text-xs leading-relaxed">
+                  Configure a job application or baseline CV on the left to run Stage 1
+                  or the full pipeline.
+                </p>
+              </div>
+            )
           ) : (
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
               <div

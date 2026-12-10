@@ -169,7 +169,7 @@ export function PdfPreview({
             onClick={() =>
               setZoom((prev) => Math.max(MIN_ZOOM, Number((prev - ZOOM_STEP).toFixed(2))))
             }
-            className="inline-flex h-7 w-7 cursor-zoom-out items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-7 w-7 cursor-zoom-out items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
           >
             <ZoomOut className="h-3.5 w-3.5" />
           </button>
@@ -179,7 +179,7 @@ export function PdfPreview({
             title="Reset zoom to 100%"
             disabled={!pdfUrl}
             onClick={() => setZoom(1.0)}
-            className="cursor-pointer select-none rounded-md border border-border-subtle bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+            className="cursor-pointer select-none rounded-md border border-border-subtle bg-surface-elevated px-2 py-1 text-[11px] font-medium text-text-secondary transition-colors enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
           >
             {Math.round(zoom * 100)}%
           </button>
@@ -191,7 +191,7 @@ export function PdfPreview({
             onClick={() =>
               setZoom((prev) => Math.min(MAX_ZOOM, Number((prev + ZOOM_STEP).toFixed(2))))
             }
-            className="inline-flex h-7 w-7 cursor-zoom-in items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-40"
+            className="inline-flex h-7 w-7 cursor-zoom-in items-center justify-center rounded-md border border-border-subtle bg-surface-elevated text-text-secondary transition-colors enabled:hover:text-text-primary disabled:cursor-not-allowed disabled:opacity-45"
           >
             <ZoomIn className="h-3.5 w-3.5" />
           </button>

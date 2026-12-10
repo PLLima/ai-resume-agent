@@ -1,10 +1,10 @@
 import {
   AlertTriangle,
   CheckCircle2,
+  Cloud,
   Cpu,
   MinusCircle,
   RefreshCw,
-  Sparkles,
   WifiOff,
   X,
   XCircle,
@@ -80,6 +80,27 @@ function getActiveHealthIssues(
   });
 }
 
+function StudioBrandIcon() {
+  return (
+    <svg
+      viewBox="0 0 32 32"
+      fill="none"
+      aria-hidden="true"
+      data-testid="studio-brand-icon"
+      className="h-8 w-8 shrink-0 drop-shadow-xs"
+    >
+      <rect width="32" height="32" rx="7" fill="#a52834" />
+      <rect x="7.5" y="5" width="17" height="22" rx="2.5" fill="#ffffff" />
+      <rect x="10" y="8.4" width="7.8" height="2.2" rx="1" fill="#a52834" />
+      <circle cx="20.6" cy="9.5" r="2.1" fill="#a52834" />
+      <rect x="10" y="13.2" width="12" height="1.5" rx="0.75" fill="#2b3445" />
+      <rect x="10" y="16" width="12" height="1.5" rx="0.75" fill="#2b3445" />
+      <rect x="10" y="18.8" width="12" height="1.5" rx="0.75" fill="#2b3445" />
+      <rect x="10" y="21.6" width="7.8" height="1.5" rx="0.75" fill="#2b3445" />
+    </svg>
+  );
+}
+
 function ComponentStatusIcon({ status }: { status: ComponentHealth['status'] }) {
   if (status === 'ok') {
     return <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-emerald-500" />;
@@ -143,13 +164,13 @@ export function StudioHeader({
     };
   }, [diagnosticsOpen]);
 
-  const geminiBtnDisabled =
+  const cloudBtnDisabled =
     providerDisabled || (health !== null && !geminiConfigured);
-  const geminiTitle =
+  const cloudTitle =
     health !== null && !geminiConfigured
-      ? 'Set GEMINI_API_KEY in .env to enable Cloud Gemini'
-      : `Use Cloud Gemini (${health?.gemini_model ?? 'gemini-4-hydrogen'}) with reversible local PII Shield and Google Search grounding`;
-  const localTitle = `Use offline Local Ollama (${health?.ollama_model ?? 'qwen3.5:4b'}, ${health?.ollama_num_ctx ?? 4096} ctx) + Tesseract OCR`;
+      ? 'Configure Cloud API credentials in .env to enable Cloud mode'
+      : `Cloud AI mode (${health?.gemini_model ?? 'default cloud model'}) with local PII Shield and web grounding`;
+  const localTitle = `Offline Local mode (${health?.ollama_model ?? 'local model'}, ${health?.ollama_num_ctx ?? 4096} ctx)`;
 
   const issueLabel = isOffline
     ? 'Backend offline'
@@ -164,17 +185,15 @@ export function StudioHeader({
   return (
     <header className="relative flex h-14 shrink-0 cursor-default select-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-3 sm:px-4">
       <div className="flex min-w-0 items-center gap-2.5 sm:gap-3">
-        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-accent text-sm font-bold text-white shadow-sm">
-          AI
-        </div>
+        <StudioBrandIcon />
         <div className="min-w-0">
           <h1 className="truncate text-sm font-semibold tracking-tight text-text-primary">
             Resume &amp; Cover Letter Architect
           </h1>
           <p className="hidden truncate text-[11px] text-text-muted sm:block">
             {provider === 'gemini'
-              ? `Hybrid Studio • ${health?.gemini_model ?? 'gemini-4-hydrogen'} + PII Shield`
-              : `Local Studio • ${health?.ollama_model ?? 'qwen3.5:4b'} + Tesseract OCR`}
+              ? 'Career Document Studio • Cloud Mode'
+              : 'Career Document Studio • Local Mode'}
           </p>
         </div>
       </div>
@@ -182,23 +201,23 @@ export function StudioHeader({
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2" ref={popoverRef}>
         <div
           role="group"
-          aria-label="LLM provider"
+          aria-label="Execution mode"
           className="inline-flex items-center rounded-lg border border-border-subtle bg-surface-elevated p-0.5"
         >
           <button
             type="button"
-            disabled={geminiBtnDisabled}
+            disabled={cloudBtnDisabled}
             aria-pressed={provider === 'gemini'}
-            title={geminiTitle}
+            title={cloudTitle}
             onClick={() => onProviderChange('gemini')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none ${
               provider === 'gemini'
                 ? 'cursor-default bg-accent text-white shadow-xs'
-                : 'cursor-pointer text-text-secondary hover:text-text-primary'
+                : 'cursor-pointer text-text-secondary enabled:hover:text-text-primary'
             }`}
           >
-            <Sparkles className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Gemini</span>
+            <Cloud className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Cloud</span>
           </button>
           <button
             type="button"
@@ -206,14 +225,14 @@ export function StudioHeader({
             aria-pressed={provider === 'ollama'}
             title={localTitle}
             onClick={() => onProviderChange('ollama')}
-            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 disabled:shadow-none ${
               provider === 'ollama'
                 ? 'cursor-default bg-accent text-white shadow-xs'
-                : 'cursor-pointer text-text-secondary hover:text-text-primary'
+                : 'cursor-pointer text-text-secondary enabled:hover:text-text-primary'
             }`}
           >
             <Cpu className="h-3.5 w-3.5 shrink-0" />
-            <span className="hidden sm:inline">Local 4B</span>
+            <span className="hidden sm:inline">Local</span>
           </button>
         </div>
 
@@ -252,7 +271,7 @@ export function StudioHeader({
               disabled={checkingHealth}
               aria-label="Recheck backend diagnostics"
               title="Run live probes across MongoDB, LLM provider, pdflatex, Cloudinary, and GitHub"
-              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors hover:text-text-primary disabled:cursor-wait disabled:opacity-50"
+              className="inline-flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-lg border border-border-subtle bg-surface-elevated text-text-secondary transition-colors enabled:hover:text-text-primary disabled:cursor-wait disabled:opacity-45"
             >
               <RefreshCw
                 className={`h-3.5 w-3.5 ${checkingHealth ? 'animate-spin' : ''}`}
@@ -335,7 +354,7 @@ export function StudioHeader({
                 type="button"
                 disabled={checkingHealth}
                 onClick={onRefreshHealth}
-                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 py-1 text-xs font-medium text-text-primary hover:border-accent/50 disabled:cursor-wait disabled:opacity-50"
+                className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-border-subtle bg-surface-elevated px-2.5 py-1 text-xs font-medium text-text-primary enabled:hover:border-accent/50 disabled:cursor-wait disabled:opacity-45"
               >
                 <RefreshCw
                   className={`h-3 w-3 ${checkingHealth ? 'animate-spin' : ''}`}

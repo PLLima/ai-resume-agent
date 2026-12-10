@@ -157,8 +157,16 @@ describe('App Studio Workspace', () => {
     render(<App api={api} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/gemini-4-hydrogen \+ PII Shield/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Career Document Studio • Cloud Mode/i),
+      ).toBeInTheDocument();
     });
+    expect(screen.getByTestId('studio-brand-icon')).toBeInTheDocument();
+    // Empty Reasoner blueprint card stays hidden until actual output exists
+    expect(screen.getByTestId('blueprint-empty-state')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Stage 1 Tagged Blueprint/i),
+    ).not.toBeInTheDocument();
     // Header stays quiet when all probed components are healthy
     expect(screen.queryByTestId('system-diagnostics-trigger')).not.toBeInTheDocument();
     expect(
@@ -644,7 +652,7 @@ describe('App Studio Workspace', () => {
     expect(workspacePaneTab).toHaveAttribute('aria-selected', 'true');
   });
 
-  it('switches between Gemini Cloud and Local 4B providers and disables Gemini when unconfigured', async () => {
+  it('switches between Cloud and Local execution modes and disables Cloud when unconfigured', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
     const streamSpy = vi
@@ -654,18 +662,22 @@ describe('App Studio Workspace', () => {
     const { unmount } = render(<App api={api} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/gemini-4-hydrogen \+ PII Shield/i)).toBeInTheDocument();
+      expect(
+        screen.getByText(/Career Document Studio • Cloud Mode/i),
+      ).toBeInTheDocument();
     });
 
-    const geminiBtn = screen.getByRole('button', { name: /Gemini/i });
-    const localBtn = screen.getByRole('button', { name: /Local 4B/i });
-    expect(geminiBtn).toHaveAttribute('aria-pressed', 'true');
+    const cloudBtn = screen.getByRole('button', { name: /^Cloud$/i });
+    const localBtn = screen.getByRole('button', { name: /^Local$/i });
+    expect(cloudBtn).toHaveAttribute('aria-pressed', 'true');
     expect(localBtn).toHaveAttribute('aria-pressed', 'false');
 
-    // Switch to Local 4B and confirm subtitle + request payload update
+    // Switch to Local and confirm generic subtitle + request payload update
     await user.click(localBtn);
     expect(localBtn).toHaveAttribute('aria-pressed', 'true');
-    expect(screen.getByText(/qwen3\.5:4b \+ Tesseract OCR/i)).toBeInTheDocument();
+    expect(
+      screen.getByText(/Career Document Studio • Local Mode/i),
+    ).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
     await user.click(
@@ -680,7 +692,7 @@ describe('App Studio Workspace', () => {
     );
     unmount();
 
-    // When GEMINI_API_KEY is absent, Gemini toggle is disabled and app falls back to Local 4B
+    // When GEMINI_API_KEY is absent, Cloud toggle is disabled and app falls back to Local
     const localOnlyApi = createMockApi({
       active_provider: 'ollama',
       gemini_configured: false,
@@ -689,9 +701,9 @@ describe('App Studio Workspace', () => {
     });
     render(<App api={localOnlyApi} />);
     await waitFor(() => {
-      expect(screen.getByRole('button', { name: /Gemini/i })).toBeDisabled();
+      expect(screen.getByRole('button', { name: /^Cloud$/i })).toBeDisabled();
     });
-    expect(screen.getByRole('button', { name: /Local 4B/i })).toHaveAttribute(
+    expect(screen.getByRole('button', { name: /^Local$/i })).toHaveAttribute(
       'aria-pressed',
       'true',
     );
@@ -748,6 +760,20 @@ describe('App Studio Workspace', () => {
     );
 
     expect(screen.getByTestId('workspace-processing-bar')).toBeInTheDocument();
+    // While running without blueprint output, show focused processing state and hide empty viewer chrome
+    expect(screen.getByTestId('blueprint-processing-state')).toBeInTheDocument();
+    expect(
+      screen.queryByText(/Stage 1 Tagged Blueprint/i),
+    ).not.toBeInTheDocument();
+    // Blocked sidebar controls share consistent disabled opacity visual styling
+    expect(screen.getByRole('button', { name: /^EN$/i })).toHaveClass(
+      'disabled:opacity-45',
+      'disabled:cursor-not-allowed',
+    );
+    expect(screen.getByLabelText(/Baseline Document/i)).toHaveClass(
+      'disabled:opacity-45',
+      'disabled:cursor-not-allowed',
+    );
     expect(screen.queryByRole('tab', { name: /^FR/i })).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: /^PT-BR/i })).not.toBeInTheDocument();
     expect(
