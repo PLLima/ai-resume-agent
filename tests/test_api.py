@@ -21,11 +21,13 @@ from src.utils.company_research import (
     StrategyResolution,
     normalize_explicit_language,
 )
+from src.utils.gemini_research import GeminiCompanyResearcher
 from src.utils.jd_image_extractor import (
     ExtractedJobPosting,
     JobDescriptionImageExtractor,
 )
 from src.utils.pdf_compiler import PDFCompiler
+from src.utils.pii_shield import EMAIL_PLACEHOLDER, PHONE_PLACEHOLDER
 
 _SAMPLE_ONE_PAGE_TEX = (
     "\\documentclass{article}\n"
@@ -121,9 +123,9 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.mock_coder.generate_latex.return_value = _SAMPLE_ONE_PAGE_TEX
         self.mock_coder.fix_latex.return_value = _SAMPLE_ONE_PAGE_TEX
 
-        self.mock_cloudinary = MagicMock()
-        self.mock_cloudinary.is_configured.return_value = True
-        self.mock_cloudinary.upload_document.return_value = CloudinaryUploadResult(
+        mock_cloudinary = MagicMock()
+        mock_cloudinary.is_configured.return_value = True
+        mock_cloudinary.upload_document.return_value = CloudinaryUploadResult(
             public_id="portfolio/resumes/en/test_resume.pdf",
             secure_url=(
                 "https://res.cloudinary.com/demo/raw/upload/"
@@ -160,7 +162,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
 
         mock_extractor = MagicMock(spec=JobDescriptionImageExtractor)
         mock_extractor.extract_from_inputs.side_effect = (
-            lambda *, encoded_images=(), local_paths=(): (
+            lambda *, encoded_images=(), local_paths=(), provider=None: (
                 (_ for _ in ()).throw(ValueError("Unsupported image format"))
                 if list(encoded_images) == ["bad"]
                 else ExtractedJobPosting(
@@ -174,27 +176,48 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 )
             )
         )
+        mock_gemini_research = MagicMock(spec=GeminiCompanyResearcher)
+        mock_gemini_research.resolve_strategy.side_effect = _resolve_mock
+        self.extra_mocks: dict[str, MagicMock] = {
+            "extractor": mock_extractor,
+            "company_research": mock_research,
+            "gemini_research": mock_gemini_research,
+        }
 
         self.service = DocumentStudioService(
             db_factory=lambda: self.mock_db,
             reasoner_factory=lambda: self.mock_reasoner,
             coder_factory=lambda: self.mock_coder,
             compiler=PDFCompiler(output_dir=tmp_dir),
-            cloudinary_client=self.mock_cloudinary,
+            cloudinary_client=mock_cloudinary,
             github_deploy_client=self.mock_github_deploy,
             company_research_client=mock_research,
+            gemini_research_client=mock_gemini_research,
             jd_image_extractor=mock_extractor,
         )
         self.client = TestClient(create_app(self.service))
 
     def test_health_endpoint_returns_configuration_snapshot(self) -> None:
-        """Verify GET /api/health reports active model settings and tool availability."""
+        """Verify GET /api/health reports hybrid provider settings and tool availability."""
         response = self.client.get("/api/health")
         self.assertEqual(response.status_code, 200)
         body = response.json()
+        expected_provider = Config.resolve_provider(None)
         self.assertEqual(body["status"], "ok")
-        self.assertEqual(body["reasoner_model"], Config.REASONER_MODEL)
-        self.assertEqual(body["coder_model"], Config.CODER_MODEL)
+        self.assertEqual(body["active_provider"], expected_provider)
+        self.assertEqual(body["gemini_configured"], Config.is_gemini_configured())
+        self.assertEqual(body["gemini_model"], Config.GEMINI_REASONER_MODEL)
+        self.assertEqual(body["ollama_model"], Config.REASONER_MODEL)
+        self.assertEqual(body["ollama_num_threads"], Config.OLLAMA_NUM_THREADS)
+        self.assertIsInstance(body["tesseract_available"], bool)
+        self.assertEqual(
+            body["reasoner_model"],
+            Config.get_stage_model(expected_provider, "reasoner"),
+        )
+        self.assertEqual(
+            body["coder_model"],
+            Config.get_stage_model(expected_provider, "coder"),
+        )
         self.assertIs(body["cloudinary_configured"], True)
         self.assertIs(body["github_deploy_configured"], True)
         self.assertIs(body["pdflatex_available"], True)
@@ -304,6 +327,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 "company": "stripe",
                 "country": "ireland",
                 "job_description": "Build low-latency distributed systems.",
+                "provider": "ollama",
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -451,6 +475,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 "company": "Stripe",
                 "country": "Ireland",
                 "job_description": "Build payment infrastructure.",
+                "provider": "ollama",
             },
         )
         self.assertEqual(stream_resp.status_code, 200)
@@ -498,10 +523,16 @@ class TestDocumentStudioAPI(unittest.TestCase):
 
         local_resp = self.client.post(
             "/api/jd/extract-image",
-            json={"local_paths": ["file:///tmp/company_info.png"]},
+            json={"local_paths": ["file:///tmp/company_info.png"], "provider": "ollama"},
         )
         self.assertEqual(local_resp.status_code, 200)
         self.assertEqual(local_resp.json()["content_type"], "company_info")
+        self.assertEqual(
+            self.extra_mocks["extractor"].extract_from_inputs.call_args.kwargs[
+                "provider"
+            ],
+            "ollama",
+        )
 
         bad_resp = self.client.post("/api/jd/extract-image", json={"images": ["bad"]})
         self.assertEqual(bad_resp.status_code, 400)
@@ -519,6 +550,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
                 "company": "none",
                 "country": "france",
                 "job_description": "",
+                "provider": "ollama",
             },
         )
         self.assertEqual(stream_resp.status_code, 200)
@@ -537,6 +569,89 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.assertEqual(coder_calls[0].kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
         self.assertEqual(coder_calls[1].kwargs["keep_alive"], Config.OLLAMA_KEEP_ALIVE)
         self.assertEqual(coder_calls[2].kwargs["keep_alive"], 0)
+
+    def test_gemini_provider_masks_and_restores_pii_and_uses_gemini_research(
+        self,
+    ) -> None:
+        """Verify Gemini mode routes research to Gemini Search and shields PII end-to-end."""
+        self.mock_reasoner.analyze_and_filter.return_value = (
+            f"[TARGET MATCH] Contact {PHONE_PLACEHOLDER} / {EMAIL_PLACEHOLDER}"
+        )
+        self.mock_coder.generate_latex.return_value = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            f"Contact: {PHONE_PLACEHOLDER} and {EMAIL_PLACEHOLDER}\n"
+            "\\end{document}\n"
+        )
+        self.mock_coder.fix_latex.return_value = (
+            "\\documentclass{article}\n"
+            "\\begin{document}\n"
+            f"Repaired: {PHONE_PLACEHOLDER} / {EMAIL_PLACEHOLDER}\n"
+            "\\end{document}\n"
+        )
+
+        stream_resp = self.client.post(
+            "/api/pipeline/stream",
+            json={
+                "document_type": "resume",
+                "document_mode": "resume",
+                "language": "auto",
+                "strategy": "auto",
+                "role": "Embedded Engineer",
+                "company": "Stripe",
+                "country": "France",
+                "job_description": "Build distributed systems.",
+                "provider": "gemini",
+            },
+        )
+        self.assertEqual(stream_resp.status_code, 200)
+        self.extra_mocks["gemini_research"].resolve_strategy.assert_called_once()
+        self.extra_mocks["company_research"].resolve_strategy.assert_not_called()
+
+        # Reasoner receives masked tokens instead of real phone/email.
+        reasoner_prof = self.mock_reasoner.analyze_and_filter.call_args.kwargs[
+            "professional_data"
+        ]
+        self.assertEqual(reasoner_prof["contact"]["phone"], PHONE_PLACEHOLDER)
+        self.assertEqual(reasoner_prof["contact"]["email"], EMAIL_PLACEHOLDER)
+
+        # Coder receives masked tokens and never real PII.
+        coder_input = self.mock_coder.generate_latex.call_args.kwargs[
+            "filtered_content"
+        ]
+        self.assertIn(PHONE_PLACEHOLDER, coder_input)
+        self.assertNotIn("+33 6 00 00 00 00", coder_input)
+        self.assertNotIn("contact@pllima.com", coder_input)
+
+        # Streamed blueprint and compiled LaTeX restore original PII locally.
+        events = dict(_parse_sse_events(stream_resp.text))
+        self.assertIn("+33 6 00 00 00 00", events["blueprint"]["blueprint"])
+        self.assertIn("contact@pllima.com", events["blueprint"]["blueprint"])
+        self.assertNotIn(PHONE_PLACEHOLDER, events["blueprint"]["blueprint"])
+        self.assertIn("+33 6 00 00 00 00", events["latex"]["latex_code"])
+        self.assertNotIn(PHONE_PLACEHOLDER, events["latex"]["latex_code"])
+        self.assertTrue(events["compiled"]["success"])
+
+        # AI fix endpoint also masks before sending to Gemini and restores locally.
+        fix_resp = self.client.post(
+            "/api/latex/fix",
+            json={
+                "latex_code": (
+                    "\\documentclass{article}\\begin{document}"
+                    "+33 6 00 00 00 00 contact@pllima.com\\end{document}"
+                ),
+                "error_feedback": "Check contact@pllima.com line",
+                "provider": "gemini",
+                "compile_pdf": True,
+            },
+        )
+        self.assertEqual(fix_resp.status_code, 200)
+        fix_kwargs = self.mock_coder.fix_latex.call_args.kwargs
+        self.assertIn(PHONE_PLACEHOLDER, fix_kwargs["broken_latex"])
+        self.assertNotIn("+33 6 00 00 00 00", fix_kwargs["broken_latex"])
+        self.assertIn(EMAIL_PLACEHOLDER, fix_kwargs["error_feedback"])
+        self.assertIn("+33 6 00 00 00 00", fix_resp.json()["latex_code"])
+        self.assertNotIn(PHONE_PLACEHOLDER, fix_resp.json()["latex_code"])
 
 
 if __name__ == "__main__":

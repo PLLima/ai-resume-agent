@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 DocumentType = Literal["resume", "cover_letter"]
 DocumentMode = Literal["resume", "cover_letter", "both"]
+LLMProviderType = Literal["gemini", "ollama"]
 StrategyType = Literal[
     "targeted_resume",
     "networking_resume",
@@ -62,6 +63,7 @@ class ResolveStrategyRequest(BaseModel):
     language: str = Field(default="auto", min_length=2, max_length=16)
     job_description: str = ""
     strategy: RequestedStrategyType = "auto"
+    provider: LLMProviderType | None = None
 
 
 class DiagnosticSchema(BaseModel):
@@ -76,6 +78,12 @@ class HealthResponse(BaseModel):
     """Runtime readiness snapshot for the desktop client."""
 
     status: Literal["ok"] = "ok"
+    active_provider: LLMProviderType = "ollama"
+    gemini_configured: bool = False
+    gemini_model: str = "gemini-4-hydrogen"
+    ollama_model: str = "qwen3.5:4b"
+    ollama_num_threads: int = 4
+    tesseract_available: bool = False
     reasoner_model: str
     coder_model: str
     reasoner_think: bool
@@ -100,6 +108,7 @@ class GenerateRequest(BaseModel):
     profile_photo: ProfilePhotoType | None = None
     job_description: str = ""
     professional_id: str | None = None
+    provider: LLMProviderType | None = None
 
 
 class BlueprintResponse(BaseModel):
@@ -153,6 +162,7 @@ class GenerateLatexRequest(BaseModel):
     country: str = "unknown-country"
     profile_photo: ProfilePhotoType | None = None
     compile_pdf: bool = True
+    provider: LLMProviderType | None = None
 
 
 class FixLatexRequest(BaseModel):
@@ -169,6 +179,7 @@ class FixLatexRequest(BaseModel):
     profile_photo: ProfilePhotoType | None = None
     page_count: int | None = None
     compile_pdf: bool = True
+    provider: LLMProviderType | None = None
 
 
 class LatexGenerationResponse(BaseModel):
@@ -205,10 +216,11 @@ class SaveDocumentResponse(BaseModel):
 
 
 class ExtractJdImageRequest(BaseModel):
-    """Base64 screenshots and/or validated local image paths for local vision extraction."""
+    """Base64 screenshots and/or validated local image paths for hybrid vision/OCR extraction."""
 
     images: list[str] = Field(default_factory=list, max_length=5)
     local_paths: list[str] = Field(default_factory=list, max_length=5)
+    provider: LLMProviderType | None = None
 
 
 class ExtractJdImageResponse(BaseModel):

@@ -32,7 +32,7 @@ from src.api.schemas import (
     SaveDocumentResponse,
     StrategyResolutionSchema,
 )
-from src.config import Config
+from src.config import Config, LLMProviderName
 from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.company_research import (
@@ -49,9 +49,14 @@ from src.utils.document_corpus import (
     build_exemplar_block,
     calibrate_resolution_with_corpus,
 )
+from src.utils.gemini_research import GeminiCompanyResearcher
 from src.utils.github_deploy import GitHubDeployClient
-from src.utils.jd_image_extractor import JobDescriptionImageExtractor
+from src.utils.jd_image_extractor import (
+    JobDescriptionImageExtractor,
+    is_tesseract_available,
+)
 from src.utils.pdf_compiler import CompileResult, PDFCompiler
+from src.utils.pii_shield import PIIShield
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +162,17 @@ class _StudioIntegrations:
     cloudinary: CloudinaryClient
     github_deploy: GitHubDeployClient
     company_research: CompanyResearchClient
+    gemini_research: GeminiCompanyResearcher | None
     jd_image_extractor: JobDescriptionImageExtractor
+
+
+@dataclass(frozen=True)
+class _CandidatePayload:
+    """Sanitized MongoDB professional payload paired with its reversible PII shield."""
+
+    sanitized: dict[str, Any]
+    pii_shield: PIIShield = field(default_factory=PIIShield)
+    prof_id: str | None = None
 
 
 @dataclass(frozen=True)
@@ -168,8 +183,7 @@ class _StreamContext:
     resolution: StrategyResolution
     resolved_role: str
     base_job_description: str
-    sanitized: dict[str, Any]
-    prof_id: str | None
+    candidate: _CandidatePayload
     corpus: HistoricalCorpus = field(default_factory=HistoricalCorpus)
 
 
@@ -178,9 +192,20 @@ def _build_stream_context(
     resolution: StrategyResolution,
     professional_data: dict[str, Any],
     corpus: HistoricalCorpus,
+    provider: LLMProviderName,
 ) -> _StreamContext:
     resolved_role = _resolve_role(req.role, resolution.strategy)
     raw_prof_id = professional_data.get("_id")
+    sanitized = sanitize_professional_data(
+        professional_data,
+        resolution.strategy,
+        target_language=resolution.resolved_language,
+    )
+    pii_shield = (
+        PIIShield.from_professional_data(sanitized)
+        if provider == "gemini"
+        else PIIShield()
+    )
     return _StreamContext(
         req=req,
         resolution=resolution,
@@ -192,12 +217,11 @@ def _build_stream_context(
             req.job_description,
             strategy_context=format_strategy_context_block(resolution),
         ),
-        sanitized=sanitize_professional_data(
-            professional_data,
-            resolution.strategy,
-            target_language=resolution.resolved_language,
+        candidate=_CandidatePayload(
+            sanitized=sanitized,
+            pii_shield=pii_shield,
+            prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
         ),
-        prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
         corpus=corpus,
     )
 
@@ -257,8 +281,23 @@ class DocumentStudioService:
         cloudinary_client: CloudinaryClient | None = None,
         github_deploy_client: GitHubDeployClient | None = None,
         company_research_client: CompanyResearchClient | None = None,
+        gemini_research_client: GeminiCompanyResearcher | None = None,
         jd_image_extractor: JobDescriptionImageExtractor | None = None,
     ):
+        resolved_company_research = (
+            company_research_client
+            if company_research_client is not None
+            else CompanyResearchClient()
+        )
+        resolved_gemini_research = (
+            gemini_research_client
+            if gemini_research_client is not None
+            else (
+                GeminiCompanyResearcher(fallback_client=resolved_company_research)
+                if company_research_client is None
+                else None
+            )
+        )
         self._integrations = _StudioIntegrations(
             cloudinary=(
                 cloudinary_client
@@ -270,11 +309,8 @@ class DocumentStudioService:
                 if github_deploy_client is not None
                 else GitHubDeployClient()
             ),
-            company_research=(
-                company_research_client
-                if company_research_client is not None
-                else CompanyResearchClient()
-            ),
+            company_research=resolved_company_research,
+            gemini_research=resolved_gemini_research,
             jd_image_extractor=(
                 jd_image_extractor
                 if jd_image_extractor is not None
@@ -282,14 +318,66 @@ class DocumentStudioService:
             ),
         )
         self._db_factory = db_factory if db_factory is not None else self._default_db
-        self._reasoner_factory = (
-            reasoner_factory if reasoner_factory is not None else ReasonerAgent
-        )
-        self._coder_factory = (
-            coder_factory if coder_factory is not None else CoderAgent
-        )
+        self._reasoner_factory = reasoner_factory
+        self._coder_factory = coder_factory
         self._compiler = compiler if compiler is not None else PDFCompiler()
         self._artifacts: dict[str, str] = {}
+
+    def _create_reasoner(self, provider: LLMProviderName) -> ReasonerAgent:
+        if self._reasoner_factory is not None:
+            return self._reasoner_factory()
+        return ReasonerAgent(provider=provider)
+
+    def _create_coder(self, provider: LLMProviderName) -> CoderAgent:
+        if self._coder_factory is not None:
+            return self._coder_factory()
+        return CoderAgent(provider=provider)
+
+    def _build_pii_shield(
+        self,
+        provider: LLMProviderName,
+        professional_data: dict[str, Any] | None = None,
+    ) -> PIIShield:
+        if provider != "gemini":
+            return PIIShield()
+        data = professional_data
+        if data is None:
+            try:
+                data = self._db_factory().get_professional_data()
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                logger.debug("Skipping DB PII shield lookup: %s", exc)
+                data = None
+        return PIIShield.from_professional_data(data)
+
+    def _resolve_company_strategy(
+        self,
+        *,
+        provider: LLMProviderName,
+        company: str,
+        role: str,
+        country: str,
+        job_description: str,
+        requested_strategy: str,
+        language: str,
+    ) -> StrategyResolution:
+        gemini_research = self._integrations.gemini_research
+        if provider == "gemini" and gemini_research is not None:
+            return gemini_research.resolve_strategy(
+                company=company,
+                role=role,
+                country=country,
+                job_description=job_description,
+                requested_strategy=requested_strategy,
+                language=language,
+            )
+        return self._integrations.company_research.resolve_strategy(
+            company=company,
+            role=role,
+            country=country,
+            job_description=job_description,
+            requested_strategy=requested_strategy,
+            language=language,
+        )
 
     def _default_db(self) -> DatabaseClient:
         cleanup = (
@@ -328,11 +416,18 @@ class DocumentStudioService:
         )
 
     def get_health(self) -> HealthResponse:
-        """Return runtime status and configured model parameters."""
+        """Return runtime status and configured hybrid provider parameters."""
+        active_provider = Config.resolve_provider(None)
         return HealthResponse(
             status="ok",
-            reasoner_model=Config.REASONER_MODEL,
-            coder_model=Config.CODER_MODEL,
+            active_provider=active_provider,
+            gemini_configured=Config.is_gemini_configured(),
+            gemini_model=Config.GEMINI_REASONER_MODEL,
+            ollama_model=Config.REASONER_MODEL,
+            ollama_num_threads=Config.OLLAMA_NUM_THREADS,
+            tesseract_available=is_tesseract_available(),
+            reasoner_model=Config.get_stage_model(active_provider, "reasoner"),
+            coder_model=Config.get_stage_model(active_provider, "coder"),
             reasoner_think=Config.REASONER_THINK,
             coder_think=Config.CODER_THINK,
             ollama_num_ctx=Config.OLLAMA_NUM_CTX,
@@ -351,10 +446,11 @@ class DocumentStudioService:
     def extract_jd_from_images(
         self, req: ExtractJdImageRequest
     ) -> ExtractJdImageResponse:
-        """Extract application context and metadata from images via local vision model."""
+        """Extract application context from images via Gemini Vision or local Tesseract OCR."""
         extracted = self._integrations.jd_image_extractor.extract_from_inputs(
             encoded_images=req.images,
             local_paths=req.local_paths,
+            provider=req.provider,
         )
         return ExtractJdImageResponse(
             job_description=extracted.job_description,
@@ -368,7 +464,9 @@ class DocumentStudioService:
         self, req: ResolveStrategyRequest
     ) -> StrategyResolutionSchema:
         """Resolve strategy tier, language, and standard via web research + corpus calibration."""
-        resolution = self._integrations.company_research.resolve_strategy(
+        active_provider = Config.resolve_provider(req.provider)
+        resolution = self._resolve_company_strategy(
+            provider=active_provider,
             company=req.company,
             role=req.role,
             country=req.country,
@@ -397,6 +495,7 @@ class DocumentStudioService:
         keep_alive: float | str | None = 0,
     ) -> BlueprintResponse:
         """Fetch MongoDB data, run web research + corpus calibration, and run Stage 1."""
+        active_provider = Config.resolve_provider(req.provider)
         db_client = self._db_factory()
         professional_data = db_client.get_professional_data(req.professional_id)
         if not professional_data:
@@ -404,7 +503,8 @@ class DocumentStudioService:
                 "No professional data found in MongoDB."
             )
 
-        raw_resolution = self._integrations.company_research.resolve_strategy(
+        raw_resolution = self._resolve_company_strategy(
+            provider=active_provider,
             company=req.company,
             role=req.role or "",
             country=req.country,
@@ -446,16 +546,18 @@ class DocumentStudioService:
         sanitized = sanitize_professional_data(
             professional_data, active_strategy, target_language=active_language
         )
+        shield = self._build_pii_shield(active_provider, sanitized)
 
-        reasoner = self._reasoner_factory()
-        blueprint = reasoner.analyze_and_filter(
-            job_description=job_description,
-            professional_data=sanitized,
+        reasoner = self._create_reasoner(active_provider)
+        raw_blueprint = reasoner.analyze_and_filter(
+            job_description=shield.mask_text(job_description),
+            professional_data=shield.mask_data(sanitized),
             strategy=active_strategy,
             document_type=target_doc,
             target_language=active_language,
             keep_alive=keep_alive,
         )
+        blueprint = shield.restore_text(raw_blueprint)
 
         return BlueprintResponse(
             professional_id=str(raw_prof_id) if raw_prof_id is not None else None,
@@ -485,17 +587,20 @@ class DocumentStudioService:
         self, req: GenerateLatexRequest
     ) -> LatexGenerationResponse:
         """Run Stage 2 (Coder) from a blueprint and optionally compile to PDF."""
-        coder = self._coder_factory()
+        active_provider = Config.resolve_provider(req.provider)
+        shield = self._build_pii_shield(active_provider)
+        coder = self._create_coder(active_provider)
         raw_latex = coder.generate_latex(
-            filtered_content=req.blueprint,
+            filtered_content=shield.mask_text(req.blueprint),
             document_type=req.document_type,
             strategy=req.strategy,
             profile_photo_filename=req.profile_photo,
             target_language=req.language,
             keep_alive=0,
         )
+        restored_latex = shield.restore_text(raw_latex)
         cleaned_latex = self._compiler.strip_latex_metadata(
-            self._compiler.clean_latex_code(raw_latex)
+            self._compiler.clean_latex_code(restored_latex)
         )
 
         compile_response: CompileResponse | None = None
@@ -520,10 +625,12 @@ class DocumentStudioService:
 
     def fix_latex(self, req: FixLatexRequest) -> LatexGenerationResponse:
         """Ask the Coder to repair LaTeX errors or page overflow and recompile."""
-        coder = self._coder_factory()
+        active_provider = Config.resolve_provider(req.provider)
+        shield = self._build_pii_shield(active_provider)
+        coder = self._create_coder(active_provider)
         repaired_raw = coder.fix_latex(
-            broken_latex=req.latex_code,
-            error_feedback=req.error_feedback,
+            broken_latex=shield.mask_text(req.latex_code),
+            error_feedback=shield.mask_text(req.error_feedback),
             document_type=req.document_type,
             strategy=req.strategy,
             profile_photo_filename=req.profile_photo,
@@ -531,8 +638,9 @@ class DocumentStudioService:
             page_count=req.page_count,
             keep_alive=0,
         )
+        restored_latex = shield.restore_text(repaired_raw)
         cleaned_latex = self._compiler.strip_latex_metadata(
-            self._compiler.clean_latex_code(repaired_raw)
+            self._compiler.clean_latex_code(restored_latex)
         )
 
         compile_response: CompileResponse | None = None
@@ -602,19 +710,21 @@ class DocumentStudioService:
                 f"{progress.resume_blueprint}"
             )
 
-        blueprint = models.reasoner.analyze_and_filter(
-            job_description=doc_jd,
-            professional_data=ctx.sanitized,
+        shield = ctx.candidate.pii_shield
+        raw_blueprint = models.reasoner.analyze_and_filter(
+            job_description=shield.mask_text(doc_jd),
+            professional_data=shield.mask_data(ctx.candidate.sanitized),
             strategy=active_strategy,
             document_type=doc_type,
             target_language=active_language,
             keep_alive=models.warm_keep_alive,
         )
+        blueprint = shield.restore_text(raw_blueprint)
         if doc_type == "resume":
             progress.resume_blueprint = blueprint
 
         blueprint_payload = BlueprintResponse(
-            professional_id=ctx.prof_id,
+            professional_id=ctx.candidate.prof_id,
             blueprint=blueprint,
             resolved_role=ctx.resolved_role,
             job_description_used=doc_jd,
@@ -643,15 +753,16 @@ class DocumentStudioService:
             coder_sections.append(exemplar_block)
         coder_sections.append(blueprint)
         raw_latex = models.coder.generate_latex(
-            filtered_content="\n\n".join(coder_sections),
+            filtered_content=shield.mask_text("\n\n".join(coder_sections)),
             document_type=doc_type,
             strategy=active_strategy,
             profile_photo_filename=photo_for_doc,
             target_language=active_language,
             keep_alive=coder_keep_alive,
         )
+        restored_latex = shield.restore_text(raw_latex)
         cleaned_latex = self._compiler.strip_latex_metadata(
-            self._compiler.clean_latex_code(raw_latex)
+            self._compiler.clean_latex_code(restored_latex)
         )
         yield format_sse_event(
             "latex",
@@ -694,6 +805,7 @@ class DocumentStudioService:
         resume, cover_letter, or both simultaneously while yielding SSE frames.
         """
         try:
+            active_provider = Config.resolve_provider(req.provider)
             yield format_sse_event(
                 "status",
                 {
@@ -701,7 +813,8 @@ class DocumentStudioService:
                     "message": "Researching company profile and determining strategy...",
                 },
             )
-            raw_resolution = self._integrations.company_research.resolve_strategy(
+            raw_resolution = self._resolve_company_strategy(
+                provider=active_provider,
                 company=req.company,
                 role=req.role or "",
                 country=req.country,
@@ -736,11 +849,11 @@ class DocumentStudioService:
                 "strategy", _to_strategy_schema(resolution).model_dump()
             )
 
-            reasoner = self._reasoner_factory()
-            coder = self._coder_factory()
+            reasoner = self._create_reasoner(active_provider)
+            coder = self._create_coder(active_provider)
             warm_keep_alive: float | str = (
                 Config.OLLAMA_KEEP_ALIVE
-                if reasoner.model_name == coder.model_name
+                if active_provider == "ollama" and reasoner.model_name == coder.model_name
                 else 0
             )
             models = _StageModels(
@@ -762,18 +875,21 @@ class DocumentStudioService:
             )
             if is_multi_lang_baseline:
                 for idx, lang in enumerate(target_languages):
-                    lang_resolution = (
-                        self._integrations.company_research.resolve_strategy(
-                            company=req.company,
-                            role=req.role or "",
-                            country=req.country,
-                            job_description=req.job_description,
-                            requested_strategy=req.strategy,
-                            language=lang,
-                        )
+                    lang_resolution = self._resolve_company_strategy(
+                        provider=active_provider,
+                        company=req.company,
+                        role=req.role or "",
+                        country=req.country,
+                        job_description=req.job_description,
+                        requested_strategy=req.strategy,
+                        language=lang,
                     )
                     lang_ctx = _build_stream_context(
-                        req, lang_resolution, professional_data, corpus
+                        req,
+                        lang_resolution,
+                        professional_data,
+                        corpus,
+                        active_provider,
                     )
                     yield from self._stream_single_document(
                         lang_ctx,
@@ -783,7 +899,13 @@ class DocumentStudioService:
                         is_last_doc=idx == len(target_languages) - 1,
                     )
             else:
-                ctx = _build_stream_context(req, resolution, professional_data, corpus)
+                ctx = _build_stream_context(
+                    req,
+                    resolution,
+                    professional_data,
+                    corpus,
+                    active_provider,
+                )
                 for idx, doc_type in enumerate(target_docs):
                     yield from self._stream_single_document(
                         ctx,

@@ -19,18 +19,25 @@ vi.mock('pdfjs-dist', () => ({
   })),
 }));
 
-function createMockApi(): StudioApiClient {
+function createMockApi(overrides?: Partial<HealthResponse>): StudioApiClient {
   const api = new StudioApiClient('http://127.0.0.1:8000');
   const health: HealthResponse = {
     status: 'ok',
-    reasoner_model: 'qwen3.5:9b',
-    coder_model: 'qwen3.5:9b',
+    active_provider: 'gemini',
+    gemini_configured: true,
+    gemini_model: 'gemini-4-hydrogen',
+    ollama_model: 'qwen3.5:4b',
+    ollama_num_threads: 4,
+    tesseract_available: true,
+    reasoner_model: 'gemini-4-hydrogen',
+    coder_model: 'gemini-4-hydrogen',
     reasoner_think: true,
     coder_think: false,
-    ollama_num_ctx: 8192,
+    ollama_num_ctx: 4096,
     pdflatex_available: true,
     cloudinary_configured: true,
     github_deploy_configured: true,
+    ...overrides,
   };
   vi.spyOn(api, 'fetchHealth').mockResolvedValue(health);
   return api;
@@ -140,7 +147,7 @@ describe('App Studio Workspace', () => {
     render(<App api={api} />);
 
     await waitFor(() => {
-      expect(screen.getByText(/qwen3\.5:9b \(8192 ctx\)/i)).toBeInTheDocument();
+      expect(screen.getByText(/gemini-4-hydrogen \(PII Shield\)/i)).toBeInTheDocument();
     });
 
     const generateBtn = screen.getByRole('button', { name: /^Generate Resume$/i });
@@ -544,6 +551,7 @@ describe('App Studio Workspace', () => {
     });
     expect(extractSpy).toHaveBeenNthCalledWith(2, {
       local_paths: ['/home/pllima0909/Pictures/exotec_about.png'],
+      provider: 'gemini',
     });
     expect(textarea).toHaveValue(
       'Build autonomous robotics software in C++ and ROS.\n\n[Company Info]\nSkypod robots operate across 100+ warehouses worldwide.',
@@ -594,5 +602,58 @@ describe('App Studio Workspace', () => {
     expect(workspacePaneTab).toHaveAttribute('aria-selected', 'false');
     await user.click(workspacePaneTab);
     expect(workspacePaneTab).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('switches between Gemini Cloud and Local 4B providers and disables Gemini when unconfigured', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    const streamSpy = vi
+      .spyOn(api, 'streamPipeline')
+      .mockResolvedValue(undefined);
+
+    const { unmount } = render(<App api={api} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/gemini-4-hydrogen \(PII Shield\)/i)).toBeInTheDocument();
+    });
+
+    const geminiBtn = screen.getByRole('button', { name: /Gemini/i });
+    const localBtn = screen.getByRole('button', { name: /Local 4B/i });
+    expect(geminiBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(localBtn).toHaveAttribute('aria-pressed', 'false');
+
+    // Switch to Local 4B and confirm pill + request payload update
+    await user.click(localBtn);
+    expect(localBtn).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByText(/qwen3\.5:4b \(4096 ctx\)/i)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
+    await user.click(
+      screen.getByRole('button', {
+        name: /Generate Generalist Resumes \(EN, FR, PT-BR\)/i,
+      }),
+    );
+    expect(streamSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ provider: 'ollama' }),
+      expect.any(Function),
+      expect.any(AbortSignal),
+    );
+    unmount();
+
+    // When GEMINI_API_KEY is absent, Gemini toggle is disabled and app falls back to Local 4B
+    const localOnlyApi = createMockApi({
+      active_provider: 'ollama',
+      gemini_configured: false,
+      reasoner_model: 'qwen3.5:4b',
+      coder_model: 'qwen3.5:4b',
+    });
+    render(<App api={localOnlyApi} />);
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: /Gemini/i })).toBeDisabled();
+    });
+    expect(screen.getByRole('button', { name: /Local 4B/i })).toHaveAttribute(
+      'aria-pressed',
+      'true',
+    );
   });
 });

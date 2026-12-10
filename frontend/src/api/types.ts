@@ -1,5 +1,6 @@
 export type DocumentType = 'resume' | 'cover_letter';
 export type DocumentMode = 'resume' | 'cover_letter' | 'both';
+export type LLMProvider = 'gemini' | 'ollama';
 
 export type StrategyType =
   | 'targeted_resume'
@@ -32,6 +33,12 @@ export interface LatexDiagnostic {
 
 export interface HealthResponse {
   status: 'ok';
+  active_provider?: LLMProvider;
+  gemini_configured?: boolean;
+  gemini_model?: string;
+  ollama_model?: string;
+  ollama_num_threads?: number;
+  tesseract_available?: boolean;
   reasoner_model: string;
   coder_model: string;
   reasoner_think: boolean;
@@ -62,6 +69,7 @@ export interface ResolveStrategyRequest {
   job_description?: string;
   strategy?: RequestedStrategyType;
   language?: RequestedLanguageCode;
+  provider?: LLMProvider;
 }
 
 export interface GenerateRequest {
@@ -76,6 +84,7 @@ export interface GenerateRequest {
   profile_photo?: ProfilePhotoType | null;
   job_description: string;
   professional_id?: string | null;
+  provider?: LLMProvider;
 }
 
 export interface BlueprintResponse {
@@ -121,6 +130,7 @@ export interface GenerateLatexRequest {
   country: string;
   profile_photo?: ProfilePhotoType | null;
   compile_pdf: boolean;
+  provider?: LLMProvider;
 }
 
 export interface FixLatexRequest {
@@ -135,6 +145,7 @@ export interface FixLatexRequest {
   profile_photo?: ProfilePhotoType | null;
   page_count: number | null;
   compile_pdf: boolean;
+  provider?: LLMProvider;
 }
 
 export interface LatexGenerationResponse {
@@ -167,6 +178,7 @@ export interface SaveDocumentResponse {
 export interface ExtractJdImageRequest {
   images?: string[];
   local_paths?: string[];
+  provider?: LLMProvider;
 }
 
 export interface ExtractJdImageResponse {

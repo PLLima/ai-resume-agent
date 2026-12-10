@@ -82,10 +82,15 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
             return studio.run_stage1_blueprint(req)
         except ProfessionalNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/pipeline/latex", response_model=LatexGenerationResponse)
     def generate_latex(req: GenerateLatexRequest) -> LatexGenerationResponse:
-        return studio.run_stage2_latex(req)
+        try:
+            return studio.run_stage2_latex(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/pipeline/stream")
     def stream_pipeline(req: GenerateRequest) -> StreamingResponse:
@@ -104,7 +109,10 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
 
     @api.post("/api/latex/fix", response_model=LatexGenerationResponse)
     def fix_latex(req: FixLatexRequest) -> LatexGenerationResponse:
-        return studio.fix_latex(req)
+        try:
+            return studio.fix_latex(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.get("/api/artifacts/{artifact_id}/pdf")
     def get_artifact_pdf(artifact_id: str) -> FileResponse:

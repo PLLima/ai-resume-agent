@@ -146,21 +146,17 @@ All new collections will be documented in `def-database-structure.md` before imp
 
 ---
 
-## 5. Known Hardware Bottleneck & LLM Architecture Migration Backlog (Priority)
+## 5. Known Hardware Bottleneck & Hybrid LLM Architecture (Resolved — Option C Implemented)
 
 ### Root Cause Observed (December 2026)
 Running `qwen3.5:9b` locally on a 14 GiB usable RAM CPU-only laptop (Ryzen 7 5700U, 2 GiB swap) alongside Tauri (WebKitGTK), Vite, FastAPI, an IDE, and browser tabs caused a full OS memory/swap thrash freeze (~20 minutes, requiring a hard power-off). Specifically:
 - Loading `qwen3.5:9b` (~6.4–7.5 GiB weights + `8192`-token KV cache) together with its 456M CLIP vision projector (`POST /api/jd/extract-image`) or holding weights pinned in RAM via `OLLAMA_KEEP_ALIVE="5m"` exhausts physical RAM + 2 GiB swap before the Linux OOM-killer can recover.
 - Unbounded Ollama CPU thread contention can also starve the desktop compositor during long reasoning/vision passes.
 
-### Planned Remediation Paths (To Implement Next)
-1. **Option A — Cloud Gemini API Provider (`LLM_PROVIDER=gemini` in `src/agents/base.py`):**
-   - Implement `GeminiAgent(BaseAgent)` using Google's official `google-genai` SDK (`gemini-2.5-flash` / `gemini-2.5-pro` for Reasoner, `gemini-2.5-flash` for Coder & Vision OCR).
-   - **Result:** ~0 MB local LLM RAM footprint, zero OS freezes, 3–8 second end-to-end generation, and far higher multilingual LaTeX reliability than a local 9B model.
-   - **Billing & Privacy Notes:** Consumer **Google AI Pro / Gemini Advanced** subscriptions (`gemini.google.com`) do **not** include Developer API quota; API usage goes through **Google AI Studio** (`aistudio.google.com`), which offers a free rate-limited tier (caveat: Google may use Free Tier prompts/responses to improve products, whereas Paid Tier / Vertex AI does not). Add deterministic PII tokenization (`[CANDIDATE_PHONE]`, `[CANDIDATE_EMAIL]`, exact address) in Python before remote calls and re-hydrate locally before `pdflatex` so sensitive personal fields never leave the machine.
-2. **Option B — Freeze-Proof 100% Local Profile (14 GiB RAM Safe):**
-   - Replace `qwen3.5:9b` with a 3B–4B local model (`qwen3.5:4b` or `qwen3:4b`, ~2.5–3.2 GiB RAM), lower `OLLAMA_NUM_CTX=4096`, set `OLLAMA_KEEP_ALIVE=0` by default (never pin weights after vision/stage calls), and cap CPU threads (`num_thread: 4`–`6` in Ollama options) so the OS desktop stays responsive.
-   - Replace multimodal Vision LLM screenshot transcription with lightweight local OCR (`tesseract` + `pytesseract`, ~50 MB RAM, < 0.5 s) so image imports never load a 9B CLIP projector.
-   - Recommend host-level `zram` + `earlyoom` / `systemd-oomd` to terminate runaway inference cleanly instead of locking the OS.
-3. **Option C — Hybrid Profile (Recommended Default):**
-   - Local `tesseract` (~50 MB) for instant offline screenshot/image OCR + PII-tokenized **Gemini API** (`LLM_PROVIDER=gemini`) for Stage 1 Reasoner and Stage 2 LaTeX Coder, keeping a lightweight 4B local Ollama profile available as an offline toggle.
+### Implemented Solution: Option C — Hybrid Cloud Gemini + Freeze-Proof Local 4B Ollama (Completed)
+1. **Reversible LaTeX-Safe PII Shield (`src/utils/pii_shield.py`):** Replaces `contact.phone` (formatted + compact `tel:` forms), `contact.email`, and optional `contact.address` with pure alphanumeric uppercase tokens before any cloud Gemini request and restores them locally prior to `pdflatex` compilation and MongoDB persistence.
+2. **Cloud Gemini Provider (`src/agents/base.py`, `GeminiAgent`):** Uses the official `google-genai` SDK (`gemini-4-hydrogen` default, `ThinkingLevel.HIGH` for Stage 1 Reasoner, `ThinkingLevel.LOW` for Stage 2 Coder & Vision OCR) with ~0 MB local LLM RAM footprint and Paid Tier 1 zero-training privacy guarantees.
+3. **Provider-Aware Employer Research (`src/utils/gemini_research.py`):** Uses native Google Search Grounding on Gemini with automatic fallback to `CompanyResearchClient` (Wikipedia/DuckDuckGo Lite, used directly in Local 4B mode), always followed by MongoDB historical corpus calibration.
+4. **Freeze-Proof Local 4B + Tesseract OCR Fallback:** Replaced local `qwen3.5:9b` with `qwen3.5:4b`, enforced `OLLAMA_NUM_CTX=4096`, `OLLAMA_KEEP_ALIVE=0`, and `OLLAMA_NUM_THREADS=4`, and routed local Ollama screenshot extraction strictly to lightweight CPU-only Tesseract OCR (`src/utils/jd_image_extractor.py`, ~50 MB RAM — never loading a local CLIP vision projector).
+5. **Live Studio Provider Switcher (`StudioHeader.tsx` + FastAPI per-request `provider`):** Switch directly between `Gemini` (Cloud + PII Shield) and `Local 4B` (Offline Ollama + Tesseract) in the desktop header.
+6. **Optional Host OS Hardening:** Installing `zram` + `earlyoom` / `systemd-oomd` remains recommended on 14 GiB Linux machines as an extra OS-level safeguard during heavy multitasking.

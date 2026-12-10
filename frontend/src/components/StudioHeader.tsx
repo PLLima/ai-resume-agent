@@ -5,14 +5,19 @@ import {
   FileCode2,
   GitBranch,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
   WifiOff,
 } from 'lucide-react';
-import type { HealthResponse } from '../api/types';
+import type { HealthResponse, LLMProvider } from '../api/types';
 
 interface StudioHeaderProps {
   health: HealthResponse | null;
   healthError: string | null;
   checkingHealth: boolean;
+  provider: LLMProvider;
+  onProviderChange: (provider: LLMProvider) => void;
+  providerDisabled?: boolean;
   onRefreshHealth: () => void;
 }
 
@@ -45,11 +50,27 @@ export function StudioHeader({
   health,
   healthError,
   checkingHealth,
+  provider,
+  onProviderChange,
+  providerDisabled = false,
   onRefreshHealth,
 }: StudioHeaderProps) {
-  const compactSummary = health
-    ? `${health.reasoner_model} (${health.ollama_num_ctx} ctx) • ${health.pdflatex_available ? 'pdflatex OK' : 'pdflatex missing'}`
+  const geminiConfigured = health?.gemini_configured ?? false;
+  const activeModelLabel = health
+    ? provider === 'gemini'
+      ? `${health.gemini_model ?? health.reasoner_model} (PII Shield)`
+      : `${health.ollama_model ?? health.reasoner_model} (${health.ollama_num_ctx} ctx)`
     : '';
+
+  const compactSummary = health
+    ? `${activeModelLabel} • ${health.pdflatex_available ? 'pdflatex OK' : 'pdflatex missing'}`
+    : '';
+
+  const geminiBtnDisabled = providerDisabled || (health !== null && !geminiConfigured);
+  const geminiTitle =
+    health !== null && !geminiConfigured
+      ? 'Set GEMINI_API_KEY in .env to enable Cloud Gemini'
+      : 'Use Cloud Gemini with reversible local PII Shield and Google Search grounding';
 
   return (
     <header className="flex h-14 shrink-0 cursor-default select-none items-center justify-between gap-2 border-b border-border-subtle bg-surface-panel px-3 sm:px-4">
@@ -62,19 +83,64 @@ export function StudioHeader({
             Resume &amp; Cover Letter Architect
           </h1>
           <p className="hidden truncate text-[11px] text-text-muted sm:block">
-            Local Dual-Stage Studio • FastAPI + Ollama
+            {provider === 'gemini'
+              ? 'Hybrid Studio • Gemini Cloud + PII Shield'
+              : 'Local Studio • Ollama 4B + Tesseract OCR'}
           </p>
         </div>
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div
+          role="group"
+          aria-label="LLM provider"
+          className="inline-flex items-center rounded-lg border border-border-subtle bg-surface-elevated p-0.5"
+        >
+          <button
+            type="button"
+            disabled={geminiBtnDisabled}
+            aria-pressed={provider === 'gemini'}
+            title={geminiTitle}
+            onClick={() => onProviderChange('gemini')}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+              provider === 'gemini'
+                ? 'cursor-default bg-accent text-white shadow-xs'
+                : 'cursor-pointer text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            <Sparkles className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Gemini</span>
+          </button>
+          <button
+            type="button"
+            disabled={providerDisabled}
+            aria-pressed={provider === 'ollama'}
+            title="Use offline Local Ollama 4B + local Tesseract OCR"
+            onClick={() => onProviderChange('ollama')}
+            className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-xs font-medium transition-colors disabled:cursor-not-allowed disabled:opacity-45 ${
+              provider === 'ollama'
+                ? 'cursor-default bg-accent text-white shadow-xs'
+                : 'cursor-pointer text-text-secondary hover:text-text-primary'
+            }`}
+          >
+            <Cpu className="h-3.5 w-3.5 shrink-0" />
+            <span className="hidden sm:inline">Local 4B</span>
+          </button>
+        </div>
+
         {health ? (
           <>
-            <div className="hidden items-center gap-1.5 sm:flex xl:gap-2">
+            <div className="hidden items-center gap-1.5 md:flex xl:gap-2">
               <StatusPill
                 ok
-                label={`${health.reasoner_model} (${health.ollama_num_ctx} ctx)`}
-                icon={<Cpu className="h-3.5 w-3.5 shrink-0" />}
+                label={activeModelLabel}
+                icon={
+                  provider === 'gemini' ? (
+                    <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Cpu className="h-3.5 w-3.5 shrink-0" />
+                  )
+                }
               />
               <StatusPill
                 ok={health.pdflatex_available}
@@ -104,7 +170,7 @@ export function StudioHeader({
             <span
               title={compactSummary}
               aria-label={compactSummary}
-              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-500 sm:hidden"
+              className="inline-flex items-center gap-1 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2 py-1 text-xs text-emerald-500 md:hidden"
             >
               <CheckCircle2 className="h-3.5 w-3.5" />
             </span>

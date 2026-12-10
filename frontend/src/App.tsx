@@ -19,6 +19,7 @@ import type {
   DocumentType,
   GenerateRequest,
   HealthResponse,
+  LLMProvider,
   LanguageCode,
   RequestedStrategyType,
   SaveDocumentResponse,
@@ -144,6 +145,8 @@ export function App({ api = studioApi }: AppProps) {
   const [health, setHealth] = useState<HealthResponse | null>(null);
   const [healthError, setHealthError] = useState<string | null>(null);
   const [checkingHealth, setCheckingHealth] = useState(false);
+  const [provider, setProvider] = useState<LLMProvider>('gemini');
+  const userPickedProviderRef = useRef(false);
 
   const [form, setForm] = useState<StudioFormState>(INITIAL_FORM);
   const [activeSlot, setActiveSlot] = useState<WorkspaceSlotKey>('resume');
@@ -185,6 +188,15 @@ export function App({ api = studioApi }: AppProps) {
       const result = await api.fetchHealth();
       setHealth(result);
       setHealthError(null);
+      if (!userPickedProviderRef.current) {
+        const defaultProvider: LLMProvider =
+          result.active_provider === 'gemini' && result.gemini_configured !== false
+            ? 'gemini'
+            : 'ollama';
+        setProvider(defaultProvider);
+      } else if (result.gemini_configured === false) {
+        setProvider('ollama');
+      }
     } catch (err) {
       setHealth(null);
       setHealthError(
@@ -194,6 +206,11 @@ export function App({ api = studioApi }: AppProps) {
       setCheckingHealth(false);
     }
   }, [api]);
+
+  const handleProviderChange = useCallback((next: LLMProvider) => {
+    userPickedProviderRef.current = true;
+    setProvider(next);
+  }, []);
 
   useEffect(() => {
     void loadHealth();
@@ -300,6 +317,7 @@ export function App({ api = studioApi }: AppProps) {
         company: 'none',
         country: 'france',
         job_description: '',
+        provider,
       };
     }
 
@@ -321,6 +339,7 @@ export function App({ api = studioApi }: AppProps) {
       company: form.company.trim() || 'unknown-company',
       country: form.country.trim() || 'unknown-country',
       job_description: form.jobDescription,
+      provider,
     };
   };
 
@@ -383,7 +402,10 @@ export function App({ api = studioApi }: AppProps) {
     );
     try {
       const encoded = await Promise.all(capped.map(fileToDataUrl));
-      const extracted = await api.extractJdFromImages({ images: encoded });
+      const extracted = await api.extractJdFromImages({
+        images: encoded,
+        provider,
+      });
       applyExtractedImageContext(extracted);
       setStatusMessage('Extracted context from image.');
     } catch (err) {
@@ -408,7 +430,10 @@ export function App({ api = studioApi }: AppProps) {
       `Extracting context from ${capped.length} pasted image${capped.length === 1 ? '' : 's'}...`,
     );
     try {
-      const extracted = await api.extractJdFromImages({ local_paths: capped });
+      const extracted = await api.extractJdFromImages({
+        local_paths: capped,
+        provider,
+      });
       applyExtractedImageContext(extracted);
       setStatusMessage('Extracted context from pasted image file.');
     } catch (err) {
@@ -688,6 +713,7 @@ export function App({ api = studioApi }: AppProps) {
           company: effectiveCompany,
           country: effectiveCountry,
           compile_pdf: true,
+          provider,
         },
         controller.signal,
       );
@@ -770,6 +796,7 @@ export function App({ api = studioApi }: AppProps) {
           country: effectiveCountry,
           page_count: currentDoc.compileResult?.page_count ?? null,
           compile_pdf: true,
+          provider,
         },
         controller.signal,
       );
@@ -924,6 +951,9 @@ export function App({ api = studioApi }: AppProps) {
         health={health}
         healthError={healthError}
         checkingHealth={checkingHealth}
+        provider={provider}
+        onProviderChange={handleProviderChange}
+        providerDisabled={isBusy || isImportingImages}
         onRefreshHealth={() => void loadHealth()}
       />
 
