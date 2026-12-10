@@ -388,4 +388,42 @@ describe('App Studio Workspace', () => {
     expect(screen.queryByLabelText(/Country/i)).not.toBeInTheDocument();
     expect(screen.queryByLabelText(/Job Description|Focus Notes/i)).not.toBeInTheDocument();
   });
+
+  it('imports job posting screenshots via Import file / image and auto-fills empty metadata fields', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+
+    const extractSpy = vi.spyOn(api, 'extractJdFromImages').mockResolvedValue({
+      job_description: 'Build autonomous robotics software in C++ and ROS.',
+      role: 'Robotics Software Intern',
+      company: 'Exotec',
+      country: 'France',
+    });
+
+    render(<App api={api} />);
+
+    const fileInput = screen.getByLabelText(
+      /Import job description file or screenshot/i,
+    ) as HTMLInputElement;
+    const pngFile = new File(
+      [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
+      'job-print.png',
+      { type: 'image/png' },
+    );
+
+    await user.upload(fileInput, pngFile);
+
+    await waitFor(() => {
+      expect(extractSpy).toHaveBeenCalledTimes(1);
+    });
+    expect(extractSpy.mock.calls[0][0].images[0]).toMatch(/^data:image\/png;base64,/);
+    expect(screen.getByLabelText(/^Job Description$/i)).toHaveValue(
+      'Build autonomous robotics software in C++ and ROS.',
+    );
+    expect(screen.getByLabelText(/^Job Title$/i)).toHaveValue(
+      'Robotics Software Intern',
+    );
+    expect(screen.getByLabelText(/^Company$/i)).toHaveValue('Exotec');
+    expect(screen.getByLabelText(/^Country$/i)).toHaveValue('France');
+  });
 });

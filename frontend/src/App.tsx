@@ -38,6 +38,7 @@ import { PdfPreview } from './components/PdfPreview';
 import { StrategyBanner } from './components/StrategyBanner';
 import { StudioHeader } from './components/StudioHeader';
 import { useSystemTheme } from './hooks/useSystemTheme';
+import { fileToDataUrl } from './utils/fileEncoding';
 import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
@@ -105,6 +106,7 @@ export function App({ api = studioApi }: AppProps) {
   const [activeTab, setActiveTab] = useState<WorkspaceTab>('blueprint');
   const [splitMode, setSplitMode] = useState<SplitMode>('split');
   const [isBusy, setIsBusy] = useState(false);
+  const [isImportingImages, setIsImportingImages] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorBanner, setErrorBanner] = useState<string | null>(null);
 
@@ -265,7 +267,42 @@ export function App({ api = studioApi }: AppProps) {
     abortRef.current?.abort();
     abortRef.current = null;
     setIsBusy(false);
+    setIsImportingImages(false);
     setStatusMessage('Operation cancelled.');
+  };
+
+  const handleImportImages = async (files: File[]) => {
+    if (files.length === 0) {
+      return;
+    }
+    const capped = files.slice(0, 5);
+    setIsImportingImages(true);
+    setErrorBanner(null);
+    setStatusMessage(
+      `Extracting job posting from ${capped.length} screenshot${capped.length === 1 ? '' : 's'}...`,
+    );
+    try {
+      const encoded = await Promise.all(capped.map(fileToDataUrl));
+      const extracted = await api.extractJdFromImages({ images: encoded });
+      setForm((prev) => ({
+        ...prev,
+        jobDescription: prev.jobDescription.trim()
+          ? `${prev.jobDescription.trim()}\n\n${extracted.job_description}`
+          : extracted.job_description,
+        role: prev.role.trim() ? prev.role : extracted.role,
+        company: prev.company.trim() ? prev.company : extracted.company,
+        country: prev.country.trim() ? prev.country : extracted.country,
+      }));
+      setStatusMessage('Extracted job posting text from screenshot.');
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error
+          ? err.message
+          : 'Unable to extract text from screenshot.',
+      );
+    } finally {
+      setIsImportingImages(false);
+    }
   };
 
   const handleStreamEvent = (evt: StreamEvent) => {
@@ -665,7 +702,9 @@ export function App({ api = studioApi }: AppProps) {
         <JobConfigSidebar
           form={form}
           isBusy={isBusy}
+          isImportingImages={isImportingImages}
           onChange={handleFormChange}
+          onImportImages={(files) => void handleImportImages(files)}
           onRunFullPipeline={() => void handleRunFullPipeline()}
           onDraftBlueprint={() => void handleDraftBlueprint()}
           onCancel={handleCancel}

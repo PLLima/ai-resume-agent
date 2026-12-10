@@ -158,6 +158,17 @@ export interface SaveDocumentResponse {
   portfolio_deploy_triggered: boolean;
 }
 
+export interface ExtractJdImageRequest {
+  images: string[];
+}
+
+export interface ExtractJdImageResponse {
+  job_description: string;
+  role: string;
+  company: string;
+  country: string;
+}
+
 export interface PipelineStatusEvent {
   stage: 'strategy' | 'reasoner' | 'coder' | 'compiler' | string;
   message: string;

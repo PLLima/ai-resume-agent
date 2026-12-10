@@ -105,6 +105,33 @@ describe('StudioApiClient', () => {
     vi.unstubAllGlobals();
   });
 
+  it('calls POST /api/jd/extract-image and parses screenshot extraction response', async () => {
+    const extracted = {
+      job_description: 'Embedded C++ engineer in Paris.',
+      role: 'Embedded C++ Engineer',
+      company: 'Mistral AI',
+      country: 'France',
+    };
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(JSON.stringify(extracted), {
+          status: 200,
+          headers: { 'Content-Type': 'application/json' },
+        }),
+      ),
+    );
+
+    const client = new StudioApiClient('http://127.0.0.1:8000');
+    const result = await client.extractJdFromImages({
+      images: ['data:image/png;base64,iVBORw0KGgo='],
+    });
+
+    expect(result).toEqual(extracted);
+    vi.unstubAllGlobals();
+  });
+
   it('streams SSE strategy and dual-document events incrementally through streamPipeline', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({

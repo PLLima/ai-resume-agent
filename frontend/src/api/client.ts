@@ -2,6 +2,8 @@ import type {
   BlueprintResponse,
   CompileLatexRequest,
   CompileResponse,
+  ExtractJdImageRequest,
+  ExtractJdImageResponse,
   FixLatexRequest,
   GenerateLatexRequest,
   GenerateRequest,
@@ -117,6 +119,19 @@ export class StudioApiClient {
       signal,
     });
     return parseJsonResponse<StrategyResolution>(response);
+  }
+
+  public async extractJdFromImages(
+    payload: ExtractJdImageRequest,
+    signal?: AbortSignal,
+  ): Promise<ExtractJdImageResponse> {
+    const response = await fetch(`${this.baseUrl}/api/jd/extract-image`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<ExtractJdImageResponse>(response);
   }
 
   public async generateBlueprint(

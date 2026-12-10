@@ -4,6 +4,7 @@ import {
   FileStack,
   FileUp,
   Layers,
+  Loader2,
   Play,
   Sparkles,
   Square,
@@ -11,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useRef } from 'react';
 import type { LanguageCode } from '../api/types';
+import { isImageFile } from '../utils/fileEncoding';
 
 export type WorkflowMode = 'application' | 'baseline';
 export type BaselineStrategyType = 'generalist_online_resume' | 'master_cv';
@@ -31,7 +33,9 @@ export interface StudioFormState {
 interface JobConfigSidebarProps {
   form: StudioFormState;
   isBusy: boolean;
+  isImportingImages: boolean;
   onChange: (patch: Partial<StudioFormState>) => void;
+  onImportImages: (files: File[]) => void;
   onRunFullPipeline: () => void;
   onDraftBlueprint: () => void;
   onCancel: () => void;
@@ -79,7 +83,9 @@ function getGenerateButtonLabel(form: StudioFormState): string {
 export function JobConfigSidebar({
   form,
   isBusy,
+  isImportingImages,
   onChange,
+  onImportImages,
   onRunFullPipeline,
   onDraftBlueprint,
   onCancel,
@@ -111,13 +117,39 @@ export function JobConfigSidebar({
   const handleJdFileUpload = async (
     event: React.ChangeEvent<HTMLInputElement>,
   ) => {
-    const file = event.target.files?.[0];
-    if (!file) {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    if (selectedFiles.length === 0) {
       return;
     }
-    const text = await file.text();
-    onChange({ jobDescription: text });
-    event.target.value = '';
+
+    const imageFiles = selectedFiles.filter(isImageFile);
+    const textFiles = selectedFiles.filter((file) => !isImageFile(file));
+
+    if (textFiles.length > 0) {
+      const contents = await Promise.all(textFiles.map((file) => file.text()));
+      onChange({ jobDescription: contents.join('\n\n') });
+    }
+    if (imageFiles.length > 0) {
+      onImportImages(imageFiles);
+    }
+  };
+
+  const handleJdPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
+    const items = Array.from(event.clipboardData?.items ?? []);
+    const pastedImages: File[] = [];
+    for (const item of items) {
+      if (item.kind === 'file' && item.type.startsWith('image/')) {
+        const file = item.getAsFile();
+        if (file) {
+          pastedImages.push(file);
+        }
+      }
+    }
+    if (pastedImages.length > 0) {
+      event.preventDefault();
+      onImportImages(pastedImages);
+    }
   };
 
   return (
@@ -351,29 +383,35 @@ export function JobConfigSidebar({
                 </label>
                 <button
                   type="button"
-                  disabled={isBusy}
+                  disabled={isBusy || isImportingImages}
                   onClick={() => fileInputRef.current?.click()}
                   className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-text-secondary transition-colors hover:bg-surface-elevated hover:text-text-primary disabled:opacity-50"
                 >
-                  <FileUp className="h-3 w-3" />
-                  Import .txt / .md
+                  {isImportingImages ? (
+                    <Loader2 className="h-3 w-3 animate-spin text-accent" />
+                  ) : (
+                    <FileUp className="h-3 w-3" />
+                  )}
+                  {isImportingImages ? 'Extracting...' : 'Import file / image'}
                 </button>
                 <input
                   ref={fileInputRef}
                   type="file"
-                  accept=".txt,.md,text/plain,text/markdown"
+                  multiple
+                  accept=".txt,.md,text/plain,text/markdown,image/png,image/jpeg,image/webp"
                   onChange={handleJdFileUpload}
                   className="hidden"
-                  aria-label="Import job description file"
+                  aria-label="Import job description file or screenshot"
                 />
               </div>
               <textarea
                 id="jd-textarea"
                 rows={11}
-                disabled={isBusy}
+                disabled={isBusy || isImportingImages}
                 value={form.jobDescription}
                 onChange={(e) => onChange({ jobDescription: e.target.value })}
-                placeholder="Paste the full job posting here (responsibilities, stack, qualifications, language, duration)..."
+                onPaste={handleJdPaste}
+                placeholder="Paste job posting text, Ctrl+V a screenshot, or import .txt / .md / image prints..."
                 className="w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               />
               <div className="flex items-center justify-between text-[11px] text-text-muted">
