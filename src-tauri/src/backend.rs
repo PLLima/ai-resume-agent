@@ -47,8 +47,10 @@ pub fn resolve_python_executable(project_root: &Path) -> PathBuf {
 }
 
 /// Build arguments to run the FastAPI backend bound strictly to localhost.
-pub fn build_uvicorn_args(host: &str, port: u16) -> Vec<String> {
-    vec![
+/// Enables `--reload --reload-dir src` in development builds so Python edits
+/// take effect immediately alongside Vite HMR.
+pub fn build_uvicorn_args(host: &str, port: u16, reload: bool) -> Vec<String> {
+    let mut args = vec![
         "-m".to_string(),
         "uvicorn".to_string(),
         "src.api.app:app".to_string(),
@@ -56,7 +58,13 @@ pub fn build_uvicorn_args(host: &str, port: u16) -> Vec<String> {
         host.to_string(),
         "--port".to_string(),
         port.to_string(),
-    ]
+    ];
+    if reload {
+        args.push("--reload".to_string());
+        args.push("--reload-dir".to_string());
+        args.push("src".to_string());
+    }
+    args
 }
 
 /// Perform a short TCP reachability check to detect an already-running backend.
@@ -102,7 +110,7 @@ impl BackendProcess {
             })?;
 
         let python_bin = resolve_python_executable(&project_root);
-        let args = build_uvicorn_args(BACKEND_HOST, BACKEND_PORT);
+        let args = build_uvicorn_args(BACKEND_HOST, BACKEND_PORT, cfg!(debug_assertions));
 
         let mut command = Command::new(&python_bin);
         command
@@ -208,7 +216,7 @@ mod tests {
     #[test]
     fn builds_localhost_uvicorn_args() {
         assert_eq!(
-            build_uvicorn_args("127.0.0.1", 8000),
+            build_uvicorn_args("127.0.0.1", 8000, false),
             vec![
                 "-m",
                 "uvicorn",
@@ -217,6 +225,21 @@ mod tests {
                 "127.0.0.1",
                 "--port",
                 "8000",
+            ]
+        );
+        assert_eq!(
+            build_uvicorn_args("127.0.0.1", 8000, true),
+            vec![
+                "-m",
+                "uvicorn",
+                "src.api.app:app",
+                "--host",
+                "127.0.0.1",
+                "--port",
+                "8000",
+                "--reload",
+                "--reload-dir",
+                "src",
             ]
         );
     }
