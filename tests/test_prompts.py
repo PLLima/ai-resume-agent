@@ -430,6 +430,30 @@ class TestPromptGenerators(unittest.TestCase):
             "NONE (Cover letters NEVER include a profile photo)", retry_prompt
         )
 
+    def test_coder_prompts_enforce_canonical_crimson_visual_identity(self):
+        """
+        Verify Coder generation and retry prompts enforce crimson RGB palette
+        and layout macros.
+        """
+        gen_prompt = get_coder_prompt(
+            filtered_content="Blueprint",
+            document_type="resume",
+            strategy="master_cv",
+            target_language="en",
+        )
+        self.assertIn(r"\definecolor{primary}{RGB}{165, 39, 51}", gen_prompt)
+        self.assertIn(r"\definecolor{secondary}{RGB}{211, 69, 83}", gen_prompt)
+        self.assertIn(r"\definecolor{darkgray}{RGB}{85, 85, 85}", gen_prompt)
+        self.assertIn(r"\makebox[\linewidth][s]", gen_prompt)
+        self.assertIn(r"\includegraphics[height=1.4cm]{Signature.pdf}", gen_prompt)
+        self.assertIn("NEVER use blue or arbitrary accent colors", gen_prompt)
+
+        retry_prompt = get_coder_retry_prompt(
+            broken_latex=r"\documentclass{article}",
+            error_feedback="Fix margin",
+        )
+        self.assertIn(r"\definecolor{primary}{RGB}{165, 39, 51}", retry_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
