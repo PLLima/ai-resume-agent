@@ -42,13 +42,51 @@ const UNORDERED_ITEM_RE = /^(\s*)[-*+]\s+(.*)$/;
 const FENCE_RE = /^```([a-zA-Z0-9_-]*)\s*$/;
 
 const TOOLTIP_LINK_RE =
-  /^\[([^\]]+)\]\((?:#(?:why|rationale|reason|tooltip)|tooltip)\s+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)')\)/i;
+  /^\[([^\]]+)\]\((?:#(?:why|rationale|reason|tooltip)|tooltip)\s+(?:"((?:[^"\\]|\\.)*)"|'((?:[^'\\]|\\.)*)'|\u201c([^\u201d]*)\u201d)\)/i;
 const WEB_LINK_RE =
   /^\[([^\]]+)\]\((https?:\/\/[^\s)]+)(?:\s+"((?:[^"\\]|\\.)*)")?\)/i;
-const TAG_RE = /^(?:\*\*)?\[(TARGET MATCH|SECONDARY ENTRY)\](?:\*\*)?/;
+const TAG_BOLD_WRAPPED_RE = /^\*\*\[(TARGET MATCH|SECONDARY ENTRY)\]\*\*/;
+const TAG_PLAIN_RE = /^\[(TARGET MATCH|SECONDARY ENTRY)\]/;
+const INLINE_LATEX_MATH_RE = /^\$([^$\n]{1,40})\$/;
 const BOLD_RE = /^\*\*((?:[^*]|\*(?!\*))+)\*\*/;
 const ITALIC_RE = /^\*([^*\n]+)\*/;
 const CODE_RE = /^`([^`\n]+)`/;
+
+const LATEX_MATH_REPLACEMENTS: ReadonlyArray<readonly [RegExp, string]> = [
+  [/\\leftrightarrow\b/g, '↔'],
+  [/\\Leftrightarrow\b/g, '⇔'],
+  [/\\rightarrow\b|\\to\b/g, '→'],
+  [/\\leftarrow\b|\\gets\b/g, '←'],
+  [/\\Rightarrow\b/g, '⇒'],
+  [/\\Leftarrow\b/g, '⇐'],
+  [/\\geq?\b/g, '≥'],
+  [/\\leq?\b/g, '≤'],
+  [/\\neq?\b/g, '≠'],
+  [/\\approx\b/g, '≈'],
+  [/\\times\b/g, '×'],
+  [/\\pm\b/g, '±'],
+  [/\\cdot\b/g, '·'],
+  [/\\infty\b/g, '∞'],
+  [/\\,/g, '\u2009'],
+  [/\\%/g, '%'],
+  [/\\&/g, '&'],
+];
+
+function convertInlineLatexMath(expr: string): string | null {
+  if (!expr.includes('\\')) {
+    return null;
+  }
+  let converted = expr;
+  let matched = false;
+  for (const [pattern, replacement] of LATEX_MATH_REPLACEMENTS) {
+    const next = converted.replace(pattern, replacement);
+    if (next !== converted) {
+      matched = true;
+      converted = next;
+    }
+  }
+  return matched ? converted.trim() : null;
+}
 
 function unescapeQuotes(raw: string): string {
   return raw.replace(/\\(["'])/g, '$1').trim();
@@ -84,7 +122,9 @@ export function parseInlineTokens(input: string): InlineToken[] {
     const tooltipMatch = TOOLTIP_LINK_RE.exec(rest);
     if (tooltipMatch) {
       const label = tooltipMatch[1].trim() || 'Why?';
-      const rationale = unescapeQuotes(tooltipMatch[2] ?? tooltipMatch[3] ?? '');
+      const rationale = unescapeQuotes(
+        tooltipMatch[2] ?? tooltipMatch[3] ?? tooltipMatch[4] ?? '',
+      );
       if (rationale) {
         tokens.push({ type: 'tooltip', label, rationale });
       } else {
@@ -106,14 +146,14 @@ export function parseInlineTokens(input: string): InlineToken[] {
       continue;
     }
 
-    const tagMatch = TAG_RE.exec(rest);
-    if (tagMatch) {
+    const wrappedTagMatch = TAG_BOLD_WRAPPED_RE.exec(rest);
+    if (wrappedTagMatch) {
       tokens.push({
         type: 'tag',
-        variant: tagMatch[1] === 'TARGET MATCH' ? 'target' : 'secondary',
-        value: tagMatch[1],
+        variant: wrappedTagMatch[1] === 'TARGET MATCH' ? 'target' : 'secondary',
+        value: wrappedTagMatch[1],
       });
-      cursor += tagMatch[0].length;
+      cursor += wrappedTagMatch[0].length;
       continue;
     }
 
@@ -124,6 +164,16 @@ export function parseInlineTokens(input: string): InlineToken[] {
       continue;
     }
 
+    const mathMatch = INLINE_LATEX_MATH_RE.exec(rest);
+    if (mathMatch) {
+      const renderedMath = convertInlineLatexMath(mathMatch[1]);
+      if (renderedMath !== null) {
+        pushText(renderedMath);
+        cursor += mathMatch[0].length;
+        continue;
+      }
+    }
+
     const boldMatch = BOLD_RE.exec(rest);
     if (boldMatch) {
       tokens.push({
@@ -131,6 +181,17 @@ export function parseInlineTokens(input: string): InlineToken[] {
         children: parseInlineTokens(boldMatch[1]),
       });
       cursor += boldMatch[0].length;
+      continue;
+    }
+
+    const plainTagMatch = TAG_PLAIN_RE.exec(rest);
+    if (plainTagMatch) {
+      tokens.push({
+        type: 'tag',
+        variant: plainTagMatch[1] === 'TARGET MATCH' ? 'target' : 'secondary',
+        value: plainTagMatch[1],
+      });
+      cursor += plainTagMatch[0].length;
       continue;
     }
 

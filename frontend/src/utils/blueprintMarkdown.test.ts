@@ -61,4 +61,35 @@ describe('blueprintMarkdown parser', () => {
       },
     ]);
   });
+
+  it('does not leak trailing ** when [TARGET MATCH] shares a bold span with the entry title', () => {
+    const tokens = parseInlineTokens(
+      '**[TARGET MATCH] Master of Engineering — CentraleSupélec** (`France`)',
+    );
+    expect(tokens).toEqual([
+      {
+        type: 'bold',
+        children: [
+          { type: 'tag', variant: 'target', value: 'TARGET MATCH' },
+          { type: 'text', value: ' Master of Engineering — CentraleSupélec' },
+        ],
+      },
+      { type: 'text', value: ' (' },
+      { type: 'code', value: 'France' },
+      { type: 'text', value: ')' },
+    ]);
+  });
+
+  it('renders inline LaTeX math symbols cleanly while preserving dollar amounts and curly-quote tooltips', () => {
+    const tokens = parseInlineTokens(
+      'Bullets (`highlights` $\\rightarrow$ `detailedDescription`) and cost $10 to $20 [Why?](#why \u201cDirect evidence of academic honors.\u201d)',
+    );
+    expect(tokens).toContainEqual({ type: 'text', value: ' → ' });
+    expect(tokens).toContainEqual({ type: 'text', value: ') and cost $10 to $20 ' });
+    expect(tokens).toContainEqual({
+      type: 'tooltip',
+      label: 'Why?',
+      rationale: 'Direct evidence of academic honors.',
+    });
+  });
 });
