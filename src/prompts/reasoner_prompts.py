@@ -32,9 +32,10 @@ Here is the job description: '{job_description}'.
 Here is the candidate's professional data (JSON format):
 {serialized_data}
 
-Analyze the data against the job description and produce the structured blueprint strictly in {target_language_label}. Output a structured blueprint detailing:
-1. Which `educations`, `experiences`, `projects`, `volunteering`, and `achievements` entries to include. By default, include the highest level of completed education and ongoing ones. Limit to 2-3 educations maximum, prioritizing the two best ones.
+Analyze the data against the job description and produce the structured blueprint strictly in {target_language_label}. Output a structured Markdown blueprint detailing:
+1. Which `educations`, `experiences`, `projects`, `volunteering`, and `achievements` entries to include. For all 1-page resumes (`targeted_resume`, `networking_resume`, `generalist_online_resume`), include ONLY the candidate's latest/highest education level — specifically the ongoing university/higher-education degree(s) (max 2 entries) — and OMIT earlier secondary/high-school or technical-high-school diplomas to preserve vertical space. Include all education entries ONLY for `master_cv`.
 2. For EACH included entry, you MUST explicitly tag it with either:
  - [TARGET MATCH]: If the entry directly addresses core technical/business requirements of the job description.
  - [SECONDARY ENTRY]: If the entry is included for background, timeline continuity, or supplementary soft skills.
-3. STRICTLY obey any `[TARGET MATCH]` cardinality caps and total entry limits specified in `{{strategy_rules}}` (for example, Continental Standard `targeted_resume` allows AT MOST 1 `[TARGET MATCH]` entry across all projects and experiences to guarantee a strict 1-page fit)."""
+3. STRICTLY obey any `[TARGET MATCH]` cardinality caps and total entry limits specified in `{{strategy_rules}}` (for example, Continental Standard `targeted_resume` allows AT MOST 1 `[TARGET MATCH]` entry across all projects and experiences to guarantee a strict 1-page fit).
+4. For EACH included resume/CV entry — and for EACH planned cover-letter paragraph or framing choice — attach a concise hover-tooltip rationale directly after the item title using standard Markdown link-title syntax: `[Why?](#why "1-2 concise sentences explaining why this entry or wording angle was chosen over alternatives")`. Avoid repeating the rationale as a separate sub-bullet when the tooltip already states it."""

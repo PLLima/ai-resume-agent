@@ -338,6 +338,26 @@ class TestPromptGenerators(unittest.TestCase):
         )
         self.assertIn("[TARGET MATCH]", prompt)
         self.assertIn("[SECONDARY ENTRY]", prompt)
+        self.assertIn("ONLY the candidate's latest/highest education level", prompt)
+        self.assertIn("[Why?](#why", prompt)
+
+    def test_one_page_strategies_restrict_education_to_latest_level(self):
+        """Verify 1-page resume strategies omit high-school/technical diplomas."""
+        for strategy in (
+            "targeted_resume",
+            "networking_resume",
+            "generalist_online_resume",
+        ):
+            rules = get_strategy_rules(strategy)
+            self.assertIn("latest/highest education level", rules)
+            self.assertIn("omit", rules.lower())
+
+        coder_prompt = get_coder_prompt(
+            filtered_content="Blueprint [Why?](#why \"Picked for C++\")",
+            document_type="resume",
+            strategy="generalist_online_resume",
+        )
+        self.assertIn("NEVER print them verbatim in the final LaTeX output", coder_prompt)
 
     def test_prompts_propagate_target_language_labels(self):
         """Verify Reasoner and Coder prompts format explicit target language labels."""
