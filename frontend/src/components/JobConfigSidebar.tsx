@@ -8,27 +8,21 @@ import {
   Play,
   Sparkles,
   Square,
+  Upload,
   Users,
 } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import type { LanguageCode } from '../api/types';
-import { isImageFile } from '../utils/fileEncoding';
-
-export type WorkflowMode = 'application' | 'baseline';
-export type BaselineStrategyType = 'generalist_online_resume' | 'master_cv';
-
-export interface StudioFormState {
-  workflowMode: WorkflowMode;
-  includeResume: boolean;
-  includeCoverLetter: boolean;
-  networkingHandout: boolean;
-  baselineStrategy: BaselineStrategyType;
-  baselineLanguage: LanguageCode;
-  role: string;
-  company: string;
-  country: string;
-  jobDescription: string;
-}
+import {
+  extractLocalImagePathsFromText,
+  isImageFile,
+} from '../utils/fileEncoding';
+import {
+  type BaselineStrategyType,
+  type StudioFormState,
+  getMissingRequiredFields,
+  isContextOptional,
+} from '../utils/formValidation';
 
 interface JobConfigSidebarProps {
   form: StudioFormState;
@@ -36,6 +30,7 @@ interface JobConfigSidebarProps {
   isImportingImages: boolean;
   onChange: (patch: Partial<StudioFormState>) => void;
   onImportImages: (files: File[]) => void;
+  onImportLocalImagePaths: (paths: string[]) => void;
   onRunFullPipeline: () => void;
   onDraftBlueprint: () => void;
   onCancel: () => void;
@@ -86,15 +81,21 @@ export function JobConfigSidebar({
   isImportingImages,
   onChange,
   onImportImages,
+  onImportLocalImagePaths,
   onRunFullPipeline,
   onDraftBlueprint,
   onCancel,
 }: JobConfigSidebarProps) {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const [isDraggingFiles, setIsDraggingFiles] = useState(false);
+
   const selectedBaseline = BASELINE_STRATEGIES.find(
     (s) => s.value === form.baselineStrategy,
   );
   const isBaseline = form.workflowMode === 'baseline';
+  const contextOptional = isContextOptional(form);
+  const missingFields = getMissingRequiredFields(form);
+  const canGenerate = missingFields.length === 0 && !isImportingImages;
 
   const handleToggleOutput = (target: 'resume' | 'cover_letter') => {
     if (target === 'resume') {
@@ -114,46 +115,135 @@ export function JobConfigSidebar({
     onChange({ includeCoverLetter: !form.includeCoverLetter });
   };
 
-  const handleJdFileUpload = async (
-    event: React.ChangeEvent<HTMLInputElement>,
-  ) => {
-    const selectedFiles = Array.from(event.target.files ?? []);
-    event.target.value = '';
-    if (selectedFiles.length === 0) {
+  const processIncomingFiles = async (files: File[]) => {
+    if (files.length === 0) {
       return;
     }
-
-    const imageFiles = selectedFiles.filter(isImageFile);
-    const textFiles = selectedFiles.filter((file) => !isImageFile(file));
+    const imageFiles = files.filter(isImageFile);
+    const textFiles = files.filter((file) => !isImageFile(file));
 
     if (textFiles.length > 0) {
       const contents = await Promise.all(textFiles.map((file) => file.text()));
-      onChange({ jobDescription: contents.join('\n\n') });
+      const mergedText = contents.join('\n\n').trim();
+      if (mergedText) {
+        onChange({
+          jobDescription: form.jobDescription.trim()
+            ? `${form.jobDescription.trim()}\n\n${mergedText}`
+            : mergedText,
+        });
+      }
     }
     if (imageFiles.length > 0) {
       onImportImages(imageFiles);
     }
   };
 
+  const handleJdFileUpload = async (
+    event: React.ChangeEvent<HTMLInputElement>,
+  ) => {
+    const selectedFiles = Array.from(event.target.files ?? []);
+    event.target.value = '';
+    await processIncomingFiles(selectedFiles);
+  };
+
   const handleJdPaste = (event: React.ClipboardEvent<HTMLTextAreaElement>) => {
-    const items = Array.from(event.clipboardData?.items ?? []);
-    const pastedImages: File[] = [];
-    for (const item of items) {
-      if (item.kind === 'file' && item.type.startsWith('image/')) {
-        const file = item.getAsFile();
-        if (file) {
-          pastedImages.push(file);
+    const clipboard = event.clipboardData;
+    if (!clipboard) {
+      return;
+    }
+
+    const directImages: File[] = [];
+    for (const file of Array.from(clipboard.files ?? [])) {
+      if (isImageFile(file)) {
+        directImages.push(file);
+      }
+    }
+    if (directImages.length === 0) {
+      for (const item of Array.from(clipboard.items ?? [])) {
+        if (item.kind === 'file' && item.type.startsWith('image/')) {
+          const file = item.getAsFile();
+          if (file) {
+            directImages.push(file);
+          }
         }
       }
     }
-    if (pastedImages.length > 0) {
+    if (directImages.length > 0) {
       event.preventDefault();
-      onImportImages(pastedImages);
+      onImportImages(directImages);
+      return;
+    }
+
+    const uriList = clipboard.getData('text/uri-list');
+    const plainText = clipboard.getData('text/plain');
+    const localPaths = extractLocalImagePathsFromText(uriList || plainText);
+    if (localPaths.length > 0) {
+      event.preventDefault();
+      onImportLocalImagePaths(localPaths);
+    }
+  };
+
+  const handleDragOver = (event: React.DragEvent<HTMLElement>) => {
+    if (isBaseline || isBusy || isImportingImages) {
+      return;
+    }
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'copy';
+    if (!isDraggingFiles) {
+      setIsDraggingFiles(true);
+    }
+  };
+
+  const handleDragLeave = (event: React.DragEvent<HTMLElement>) => {
+    if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+      return;
+    }
+    setIsDraggingFiles(false);
+  };
+
+  const handleDrop = async (event: React.DragEvent<HTMLElement>) => {
+    if (isBaseline || isBusy || isImportingImages) {
+      return;
+    }
+    event.preventDefault();
+    setIsDraggingFiles(false);
+
+    const droppedFiles = Array.from(event.dataTransfer.files ?? []);
+    if (droppedFiles.length > 0) {
+      await processIncomingFiles(droppedFiles);
+      return;
+    }
+
+    const uriList = event.dataTransfer.getData('text/uri-list');
+    const plainText = event.dataTransfer.getData('text/plain');
+    const localPaths = extractLocalImagePathsFromText(uriList || plainText);
+    if (localPaths.length > 0) {
+      onImportLocalImagePaths(localPaths);
     }
   };
 
   return (
-    <aside className="flex w-full shrink-0 flex-col border-b border-border-subtle bg-surface-panel lg:w-[370px] lg:border-r lg:border-b-0">
+    <aside
+      onDragOver={handleDragOver}
+      onDragLeave={handleDragLeave}
+      onDrop={(e) => void handleDrop(e)}
+      className="relative flex w-full shrink-0 flex-col border-b border-border-subtle bg-surface-panel lg:w-[370px] lg:border-r lg:border-b-0"
+    >
+      {isDraggingFiles && !isBaseline && (
+        <div
+          data-testid="sidebar-drop-overlay"
+          className="pointer-events-none absolute inset-2 z-20 flex flex-col items-center justify-center gap-2 rounded-xl border-2 border-dashed border-accent bg-surface-panel/95 p-6 text-center backdrop-blur-xs"
+        >
+          <Upload className="h-7 w-7 text-accent" />
+          <p className="text-xs font-semibold text-text-primary">
+            Drop files or screenshots here
+          </p>
+          <p className="text-[11px] text-text-muted">
+            Job postings, company pages, recruiter notes (.png, .jpg, .webp, .txt, .md)
+          </p>
+        </div>
+      )}
+
       <div className="flex-1 space-y-4 overflow-y-auto p-4">
         <div className="space-y-1.5">
           <span className="text-[11px] font-semibold uppercase tracking-wider text-text-muted">
@@ -323,11 +413,12 @@ export function JobConfigSidebar({
                   htmlFor="role-input"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
-                  Job Title
+                  Job Title <span className="text-accent">*</span>
                 </label>
                 <input
                   id="role-input"
                   type="text"
+                  required
                   disabled={isBusy}
                   value={form.role}
                   onChange={(e) => onChange({ role: e.target.value })}
@@ -341,11 +432,12 @@ export function JobConfigSidebar({
                   htmlFor="company-input"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
-                  Company
+                  Company <span className="text-accent">*</span>
                 </label>
                 <input
                   id="company-input"
                   type="text"
+                  required
                   disabled={isBusy}
                   value={form.company}
                   onChange={(e) => onChange({ company: e.target.value })}
@@ -359,11 +451,12 @@ export function JobConfigSidebar({
                   htmlFor="country-input"
                   className="block text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
-                  Country
+                  Country <span className="text-accent">*</span>
                 </label>
                 <input
                   id="country-input"
                   type="text"
+                  required
                   disabled={isBusy}
                   value={form.country}
                   onChange={(e) => onChange({ country: e.target.value })}
@@ -379,7 +472,14 @@ export function JobConfigSidebar({
                   htmlFor="jd-textarea"
                   className="text-[11px] font-semibold uppercase tracking-wider text-text-muted"
                 >
-                  Job Description
+                  {contextOptional ? (
+                    'Focus / Event Notes (Optional)'
+                  ) : (
+                    <>
+                      Job Description &amp; Context{' '}
+                      <span className="text-accent">*</span>
+                    </>
+                  )}
                 </label>
                 <button
                   type="button"
@@ -411,7 +511,7 @@ export function JobConfigSidebar({
                 value={form.jobDescription}
                 onChange={(e) => onChange({ jobDescription: e.target.value })}
                 onPaste={handleJdPaste}
-                placeholder="Paste job posting text, Ctrl+V a screenshot, or import .txt / .md / image prints..."
+                placeholder="Paste text, Ctrl+V a screenshot or image file, drag & drop files here, or use Import..."
                 className="w-full resize-y rounded-lg border border-border-subtle bg-surface-elevated p-2.5 font-sans text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none"
               />
               <div className="flex items-center justify-between text-[11px] text-text-muted">
@@ -443,18 +543,28 @@ export function JobConfigSidebar({
           </button>
         ) : (
           <>
+            {missingFields.length > 0 && (
+              <p
+                data-testid="missing-fields-hint"
+                className="text-[11px] leading-snug text-text-muted"
+              >
+                Fill required fields: {missingFields.join(', ')}.
+              </p>
+            )}
             <button
               type="button"
+              disabled={!canGenerate}
               onClick={onRunFullPipeline}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover"
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-accent px-4 py-2.5 text-xs font-semibold text-white shadow-sm transition-colors hover:bg-accent-hover disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Sparkles className="h-3.5 w-3.5" />
               {getGenerateButtonLabel(form)}
             </button>
             <button
               type="button"
+              disabled={!canGenerate}
               onClick={onDraftBlueprint}
-              className="flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-medium text-text-primary transition-colors hover:border-accent/50"
+              className="flex w-full items-center justify-center gap-2 rounded-lg border border-border-subtle bg-surface-elevated px-4 py-2 text-xs font-medium text-text-primary transition-colors hover:border-accent/50 disabled:cursor-not-allowed disabled:opacity-40"
             >
               <Layers className="h-3.5 w-3.5 text-text-secondary" />
               {!isBaseline && form.includeResume && form.includeCoverLetter

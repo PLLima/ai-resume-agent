@@ -13,9 +13,13 @@ export type LanguageCode = 'en' | 'fr' | 'pt-br';
 export type RequestedLanguageCode = 'auto' | LanguageCode;
 export type CompanyType =
   | 'startup'
+  | 'scaleup'
   | 'midsize'
   | 'multinational'
   | 'quant_ib'
+  | 'consulting'
+  | 'research_lab'
+  | 'public_institution'
   | 'local_corporate'
   | 'unknown';
 export type ProfilePhotoType = 'ProfilePhoto.jpg' | 'ProfilePhoto_light.jpg';
@@ -46,6 +50,7 @@ export interface StrategyResolution {
   origin_country: string;
   rationale: string;
   company_summary: string;
+  engineering_focus: string;
   sources: string[];
   corpus_precedent: string;
 }
@@ -159,7 +164,8 @@ export interface SaveDocumentResponse {
 }
 
 export interface ExtractJdImageRequest {
-  images: string[];
+  images?: string[];
+  local_paths?: string[];
 }
 
 export interface ExtractJdImageResponse {
@@ -167,6 +173,7 @@ export interface ExtractJdImageResponse {
   role: string;
   company: string;
   country: string;
+  content_type?: string;
 }
 
 export interface PipelineStatusEvent {

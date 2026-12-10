@@ -29,21 +29,47 @@ export class ApiError extends Error {
   }
 }
 
+function formatValidationDetail(detail: unknown): string | null {
+  if (typeof detail === 'string') {
+    return detail;
+  }
+  if (!Array.isArray(detail)) {
+    return detail !== undefined ? JSON.stringify(detail) : null;
+  }
+  const parts = detail
+    .map((item) => {
+      if (!item || typeof item !== 'object') {
+        return String(item);
+      }
+      const record = item as { loc?: unknown; msg?: unknown };
+      const loc = Array.isArray(record.loc) ? record.loc.join('.') : '';
+      const msg = typeof record.msg === 'string' ? record.msg : JSON.stringify(item);
+      return loc ? `${loc}: ${msg}` : msg;
+    })
+    .filter(Boolean);
+  return parts.length > 0 ? parts.join(' | ') : null;
+}
+
 async function parseJsonResponse<T>(response: Response): Promise<T> {
   if (!response.ok) {
     let detail = `HTTP ${response.status}`;
     try {
       const errBody = (await response.json()) as { detail?: unknown };
-      if (typeof errBody.detail === 'string') {
-        detail = errBody.detail;
-      } else if (errBody.detail !== undefined) {
-        detail = JSON.stringify(errBody.detail);
+      const formatted = formatValidationDetail(errBody.detail);
+      if (formatted) {
+        detail = formatted;
       }
     } catch {
       const text = await response.text().catch(() => '');
       if (text) {
         detail = text;
       }
+    }
+    const maybeStaleBackend =
+      (response.status === 404 && response.url.includes('/api/jd/extract-image')) ||
+      (response.status === 422 && detail.includes('body.strategy'));
+    if (maybeStaleBackend) {
+      detail = `${detail} (Restart the local FastAPI backend / Tauri window to load the latest backend routes.)`;
     }
     throw new ApiError(detail, response.status);
   }

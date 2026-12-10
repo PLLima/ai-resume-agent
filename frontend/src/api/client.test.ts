@@ -79,6 +79,7 @@ describe('StudioApiClient', () => {
       origin_country: 'US',
       rationale: 'Stripe follows the Anglo-Saxon standard.',
       company_summary: 'Stripe is an Irish-American financial services firm.',
+      engineering_focus: 'Distributed payment APIs.',
       sources: ['https://en.wikipedia.org/wiki/Stripe,_Inc.'],
       corpus_precedent: '',
     };
@@ -132,13 +133,47 @@ describe('StudioApiClient', () => {
     vi.unstubAllGlobals();
   });
 
+  it('formats FastAPI 422 validation arrays into readable text instead of raw JSON', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(
+          JSON.stringify({
+            detail: [
+              {
+                type: 'literal_error',
+                loc: ['body', 'strategy'],
+                msg: 'Input should be targeted_resume',
+              },
+            ],
+          }),
+          { status: 422, headers: { 'Content-Type': 'application/json' } },
+        ),
+      ),
+    );
+
+    const client = new StudioApiClient('http://127.0.0.1:8000');
+    await expect(
+      client.generateBlueprint({
+        document_type: 'resume',
+        language: 'auto',
+        strategy: 'auto',
+        company: 'Acme',
+        country: 'France',
+        job_description: 'Test',
+      }),
+    ).rejects.toThrow(/body\.strategy: Input should be targeted_resume/);
+
+    vi.unstubAllGlobals();
+  });
+
   it('streams SSE strategy and dual-document events incrementally through streamPipeline', async () => {
     const encoder = new TextEncoder();
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
         controller.enqueue(
           encoder.encode(
-            'event: strategy\ndata: {"strategy":"targeted_resume","cultural_standard":"continental","resolved_language":"fr","company_type":"multinational","origin_country":"France","rationale":"French firm.","company_summary":"Thales Group.","sources":[],"corpus_precedent":""}\n\n',
+            'event: strategy\ndata: {"strategy":"targeted_resume","cultural_standard":"continental","resolved_language":"fr","company_type":"multinational","origin_country":"France","rationale":"French firm.","company_summary":"Thales Group.","engineering_focus":"","sources":[],"corpus_precedent":""}\n\n',
           ),
         );
         controller.enqueue(
@@ -186,6 +221,7 @@ describe('StudioApiClient', () => {
           origin_country: 'France',
           rationale: 'French firm.',
           company_summary: 'Thales Group.',
+          engineering_focus: '',
           sources: [],
           corpus_precedent: '',
         },

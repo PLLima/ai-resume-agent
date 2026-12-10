@@ -1,4 +1,12 @@
-import { Building2, Compass, Database, ExternalLink, Globe, Languages } from 'lucide-react';
+import {
+  Building2,
+  Compass,
+  Cpu,
+  Database,
+  ExternalLink,
+  Globe,
+  Languages,
+} from 'lucide-react';
 import type { CompanyType, StrategyResolution, StrategyType } from '../api/types';
 
 interface StrategyBannerProps {
@@ -14,9 +22,13 @@ const STRATEGY_LABELS: Record<StrategyType, string> = {
 
 const COMPANY_TYPE_LABELS: Record<CompanyType, string> = {
   startup: 'Startup',
+  scaleup: 'Scale-up',
   midsize: 'Mid-sized',
   multinational: 'Multinational',
   quant_ib: 'Quant / IB',
+  consulting: 'Consulting',
+  research_lab: 'Research Lab',
+  public_institution: 'Public Institution',
   local_corporate: 'Local Corporate',
   unknown: '',
 };
@@ -86,6 +98,13 @@ export function StrategyBanner({ resolution }: StrategyBannerProps) {
               <ExternalLink className="h-2.5 w-2.5" />
             </a>
           ))}
+        </div>
+      )}
+
+      {resolution.engineering_focus && (
+        <div className="flex items-start gap-1.5 text-[11px] leading-relaxed text-text-muted">
+          <Cpu className="mt-0.5 h-3 w-3 shrink-0 text-accent" />
+          <span className="line-clamp-2">{resolution.engineering_focus}</span>
         </div>
       )}
 

@@ -26,10 +26,7 @@ import type {
   StreamEvent,
 } from './api/types';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
-import {
-  JobConfigSidebar,
-  type StudioFormState,
-} from './components/JobConfigSidebar';
+import { JobConfigSidebar } from './components/JobConfigSidebar';
 import {
   type EditorFocusRequest,
   LatexEditor,
@@ -39,6 +36,10 @@ import { StrategyBanner } from './components/StrategyBanner';
 import { StudioHeader } from './components/StudioHeader';
 import { useSystemTheme } from './hooks/useSystemTheme';
 import { fileToDataUrl } from './utils/fileEncoding';
+import {
+  type StudioFormState,
+  getMissingRequiredFields,
+} from './utils/formValidation';
 import { buildDefaultFixFeedback } from './utils/latexDiagnostics';
 
 type WorkspaceTab = 'blueprint' | 'latex';
@@ -271,6 +272,36 @@ export function App({ api = studioApi }: AppProps) {
     setStatusMessage('Operation cancelled.');
   };
 
+  const applyExtractedImageContext = (extracted: {
+    job_description: string;
+    role: string;
+    company: string;
+    country: string;
+    content_type?: string;
+  }) => {
+    const contentTagMap: Record<string, string> = {
+      company_info: '[Company Info]',
+      recruiter_message: '[Recruiter Message]',
+      event_notes: '[Event / Fair Notes]',
+    };
+    const tag = extracted.content_type
+      ? contentTagMap[extracted.content_type]
+      : undefined;
+    const block = tag
+      ? `${tag}\n${extracted.job_description}`
+      : extracted.job_description;
+
+    setForm((prev) => ({
+      ...prev,
+      jobDescription: prev.jobDescription.trim()
+        ? `${prev.jobDescription.trim()}\n\n${block}`
+        : block,
+      role: prev.role.trim() ? prev.role : extracted.role,
+      company: prev.company.trim() ? prev.company : extracted.company,
+      country: prev.country.trim() ? prev.country : extracted.country,
+    }));
+  };
+
   const handleImportImages = async (files: File[]) => {
     if (files.length === 0) {
       return;
@@ -279,26 +310,43 @@ export function App({ api = studioApi }: AppProps) {
     setIsImportingImages(true);
     setErrorBanner(null);
     setStatusMessage(
-      `Extracting job posting from ${capped.length} screenshot${capped.length === 1 ? '' : 's'}...`,
+      `Extracting context from ${capped.length} image${capped.length === 1 ? '' : 's'}...`,
     );
     try {
       const encoded = await Promise.all(capped.map(fileToDataUrl));
       const extracted = await api.extractJdFromImages({ images: encoded });
-      setForm((prev) => ({
-        ...prev,
-        jobDescription: prev.jobDescription.trim()
-          ? `${prev.jobDescription.trim()}\n\n${extracted.job_description}`
-          : extracted.job_description,
-        role: prev.role.trim() ? prev.role : extracted.role,
-        company: prev.company.trim() ? prev.company : extracted.company,
-        country: prev.country.trim() ? prev.country : extracted.country,
-      }));
-      setStatusMessage('Extracted job posting text from screenshot.');
+      applyExtractedImageContext(extracted);
+      setStatusMessage('Extracted context from image.');
     } catch (err) {
       setErrorBanner(
         err instanceof Error
           ? err.message
-          : 'Unable to extract text from screenshot.',
+          : 'Unable to extract text from image.',
+      );
+    } finally {
+      setIsImportingImages(false);
+    }
+  };
+
+  const handleImportLocalImagePaths = async (paths: string[]) => {
+    if (paths.length === 0) {
+      return;
+    }
+    const capped = paths.slice(0, 5);
+    setIsImportingImages(true);
+    setErrorBanner(null);
+    setStatusMessage(
+      `Extracting context from ${capped.length} pasted image${capped.length === 1 ? '' : 's'}...`,
+    );
+    try {
+      const extracted = await api.extractJdFromImages({ local_paths: capped });
+      applyExtractedImageContext(extracted);
+      setStatusMessage('Extracted context from pasted image file.');
+    } catch (err) {
+      setErrorBanner(
+        err instanceof Error
+          ? err.message
+          : 'Unable to extract text from pasted image file.',
       );
     } finally {
       setIsImportingImages(false);
@@ -360,6 +408,9 @@ export function App({ api = studioApi }: AppProps) {
   };
 
   const handleRunFullPipeline = async () => {
+    if (getMissingRequiredFields(form).length > 0) {
+      return;
+    }
     const controller = startOperation();
     const request = buildGenerateRequest();
     const targets: DocumentType[] =
@@ -390,6 +441,9 @@ export function App({ api = studioApi }: AppProps) {
   };
 
   const handleDraftBlueprint = async () => {
+    if (getMissingRequiredFields(form).length > 0) {
+      return;
+    }
     const controller = startOperation();
     setActiveTab('blueprint');
     const mode = deriveDocumentMode(form);
@@ -705,6 +759,7 @@ export function App({ api = studioApi }: AppProps) {
           isImportingImages={isImportingImages}
           onChange={handleFormChange}
           onImportImages={(files) => void handleImportImages(files)}
+          onImportLocalImagePaths={(paths) => void handleImportLocalImagePaths(paths)}
           onRunFullPipeline={() => void handleRunFullPipeline()}
           onDraftBlueprint={() => void handleDraftBlueprint()}
           onCancel={handleCancel}

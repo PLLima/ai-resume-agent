@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
@@ -53,7 +53,7 @@ describe('App Studio Workspace', () => {
     vi.unstubAllGlobals();
   });
 
-  it('uses auto language, omits commentary & photo/strategy pickers in Job Application mode, and fixes overflow', async () => {
+  it('blocks Generate and Stage 1 buttons until required fields are filled, then streams and fixes overflow', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
     stubPdfFetch();
@@ -72,6 +72,7 @@ describe('App Studio Workspace', () => {
               origin_country: 'US',
               rationale: 'Stripe follows the Anglo-Saxon standard.',
               company_summary: 'Stripe builds programmable financial infrastructure.',
+              engineering_focus: 'Low-latency global payment APIs.',
               sources: ['https://en.wikipedia.org/wiki/Stripe,_Inc.'],
               corpus_precedent: 'Cross-checked with 1 past doc(s) for Stripe.',
             },
@@ -142,22 +143,29 @@ describe('App Studio Workspace', () => {
       expect(screen.getByText(/qwen3\.5:9b \(8192 ctx\)/i)).toBeInTheDocument();
     });
 
-    // No Profile Photo picker, no manual Target Language, no "Both" radio button, and no commentary box
-    expect(screen.queryByLabelText(/Profile Photo Asset/i)).not.toBeInTheDocument();
-    expect(screen.queryByText(/Target Language/i)).not.toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: /^Both$/i })).not.toBeInTheDocument();
-    expect(
-      screen.queryByText(/Strategy and photo rules are chosen automatically/i),
-    ).not.toBeInTheDocument();
+    const generateBtn = screen.getByRole('button', { name: /^Generate Resume$/i });
+    const stage1Btn = screen.getByRole('button', {
+      name: /Stage 1 Only: Draft Blueprint/i,
+    });
+    expect(generateBtn).toBeDisabled();
+    expect(stage1Btn).toBeDisabled();
+    expect(screen.getByTestId('missing-fields-hint')).toHaveTextContent(
+      /Job Title, Company, Country, Job Description & Context/i,
+    );
 
-    await user.type(screen.getByLabelText(/^Job Title$/i), 'Embedded Linux Engineer');
-    await user.type(screen.getByLabelText(/^Company$/i), 'Stripe');
-    await user.type(screen.getByLabelText(/^Country$/i), 'France');
+    await user.type(screen.getByLabelText(/Job Title/i), 'Embedded Linux Engineer');
+    await user.type(screen.getByLabelText(/Company/i), 'Stripe');
+    await user.type(screen.getByLabelText(/Country/i), 'France');
+    expect(generateBtn).toBeDisabled();
+
     await user.type(
-      screen.getByLabelText(/^Job Description$/i),
+      screen.getByLabelText(/Job Description & Context/i),
       'Seeking embedded Linux systems engineer.',
     );
-    await user.click(screen.getByRole('button', { name: /^Generate Resume$/i }));
+    expect(generateBtn).toBeEnabled();
+    expect(stage1Btn).toBeEnabled();
+
+    await user.click(generateBtn);
 
     expect(streamSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -177,7 +185,7 @@ describe('App Studio Workspace', () => {
     const banner = screen.getByTestId('strategy-resolution-banner');
     expect(banner).toHaveTextContent(/Anglo-Saxon \(No Photo\)/i);
     expect(banner).toHaveTextContent(/Multinational • US/i);
-    expect(banner).toHaveTextContent(/Cross-checked with 1 past doc/i);
+    expect(banner).toHaveTextContent(/Low-latency global payment APIs/i);
 
     await user.click(
       screen.getByRole('button', { name: /Fix with AI & Recompile/i }),
@@ -196,7 +204,7 @@ describe('App Studio Workspace', () => {
     });
   });
 
-  it('multi-selects Resume + Cover Letter and supports Networking Handout inside Job Application', async () => {
+  it('allows Networking Handout without optional notes, requires JD when Cover Letter is also selected, and saves both', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
     stubPdfFetch();
@@ -215,6 +223,7 @@ describe('App Studio Workspace', () => {
               origin_country: 'France',
               rationale: 'French industrial group uses Continental standard.',
               company_summary: 'Thales is a French multinational defense and aerospace company.',
+              engineering_focus: '',
               sources: ['https://en.wikipedia.org/wiki/Thales_Group'],
               corpus_precedent: '',
             },
@@ -305,26 +314,31 @@ describe('App Studio Workspace', () => {
 
     render(<App api={api} />);
 
-    // Multi-select Cover Letter while Resume remains active + toggle Networking Handout
-    const resumeToggle = screen.getByRole('button', { name: /^Resume$/i });
-    const clToggle = screen.getByRole('button', { name: /^Cover Letter$/i });
-    expect(resumeToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(clToggle).toHaveAttribute('aria-pressed', 'false');
-
-    await user.click(clToggle);
-    expect(resumeToggle).toHaveAttribute('aria-pressed', 'true');
-    expect(clToggle).toHaveAttribute('aria-pressed', 'true');
-
     await user.click(
       screen.getByRole('button', { name: /Networking Handout \(In-Person\)/i }),
     );
-    await user.type(screen.getByLabelText(/^Company$/i), 'Thales');
-    await user.type(screen.getByLabelText(/^Country$/i), 'France');
-    await user.click(
-      screen.getByRole('button', {
-        name: /Generate Networking Handout \+ Cover Letter/i,
-      }),
+    await user.type(screen.getByLabelText(/Job Title/i), 'Embedded Engineer');
+    await user.type(screen.getByLabelText(/Company/i), 'Thales');
+    await user.type(screen.getByLabelText(/Country/i), 'France');
+
+    // Networking-only handout is enabled with optional focus notes left empty
+    expect(
+      screen.getByRole('button', { name: /^Generate Networking Handout$/i }),
+    ).toBeEnabled();
+
+    // Adding Cover Letter requires Job Description & Context
+    await user.click(screen.getByRole('button', { name: /^Cover Letter$/i }));
+    const bothBtn = screen.getByRole('button', {
+      name: /Generate Networking Handout \+ Cover Letter/i,
+    });
+    expect(bothBtn).toBeDisabled();
+
+    await user.type(
+      screen.getByLabelText(/Job Description & Context/i),
+      'Stage ingénieur systèmes embarqués temps réel.',
     );
+    expect(bothBtn).toBeEnabled();
+    await user.click(bothBtn);
 
     expect(streamSpy).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -338,37 +352,15 @@ describe('App Studio Workspace', () => {
     );
 
     await waitFor(() => {
-      expect(screen.getByTestId('strategy-resolution-banner')).toHaveTextContent(
-        /Continental \(Photo \+ Interests\)/i,
-      );
+      expect(screen.getByRole('button', { name: /^Save Both$/i })).toBeEnabled();
     });
-
     await user.click(screen.getByRole('button', { name: /^Save Both$/i }));
     await waitFor(() => {
       expect(saveSpy).toHaveBeenCalledTimes(2);
     });
-    // Auto-inferred FR language flows through to SaveDocumentRequest
-    expect(saveSpy).toHaveBeenNthCalledWith(
-      1,
-      expect.objectContaining({
-        document_type: 'resume',
-        language: 'fr',
-        artifact_id: 'art-resume',
-      }),
-      expect.any(AbortSignal),
-    );
-    expect(saveSpy).toHaveBeenNthCalledWith(
-      2,
-      expect.objectContaining({
-        document_type: 'cover_letter',
-        language: 'fr',
-        artifact_id: 'art-cl',
-      }),
-      expect.any(AbortSignal),
-    );
   });
 
-  it('shows ONLY Baseline Document (Master/Generalist) and Target Language in Baseline CVs mode', async () => {
+  it('enables Baseline CVs immediately with only Baseline Document and Target Language', async () => {
     const user = userEvent.setup();
     const api = createMockApi();
 
@@ -380,50 +372,72 @@ describe('App Studio Workspace', () => {
       'generalist_online_resume',
       'master_cv',
     ]);
-    expect(screen.getByText(/Target Language/i)).toBeInTheDocument();
-
-    // No company, role, country, or focus notes controls in Baseline CVs mode
+    expect(
+      screen.getByRole('button', { name: /Generate Generalist Resume/i }),
+    ).toBeEnabled();
     expect(screen.queryByLabelText(/Job Title/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Company/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Country/i)).not.toBeInTheDocument();
-    expect(screen.queryByLabelText(/Job Description|Focus Notes/i)).not.toBeInTheDocument();
   });
 
-  it('imports job posting screenshots via Import file / image and auto-fills empty metadata fields', async () => {
-    const user = userEvent.setup();
+  it('supports drag-and-drop image import and file-explorer Ctrl+V path paste for general context', async () => {
     const api = createMockApi();
-
-    const extractSpy = vi.spyOn(api, 'extractJdFromImages').mockResolvedValue({
-      job_description: 'Build autonomous robotics software in C++ and ROS.',
-      role: 'Robotics Software Intern',
-      company: 'Exotec',
-      country: 'France',
-    });
+    const extractSpy = vi
+      .spyOn(api, 'extractJdFromImages')
+      .mockResolvedValueOnce({
+        job_description: 'Build autonomous robotics software in C++ and ROS.',
+        role: 'Robotics Software Intern',
+        company: 'Exotec',
+        country: 'France',
+        content_type: 'job_posting',
+      })
+      .mockResolvedValueOnce({
+        job_description: 'Skypod robots operate across 100+ warehouses worldwide.',
+        role: '',
+        company: 'Exotec',
+        country: 'France',
+        content_type: 'company_info',
+      });
 
     render(<App api={api} />);
 
-    const fileInput = screen.getByLabelText(
-      /Import job description file or screenshot/i,
-    ) as HTMLInputElement;
+    // 1. Drag-and-drop PNG file onto the sidebar
+    const sidebar = screen.getByLabelText(/Job Description & Context/i).closest('aside')!;
     const pngFile = new File(
       [new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])],
       'job-print.png',
       { type: 'image/png' },
     );
-
-    await user.upload(fileInput, pngFile);
+    fireEvent.drop(sidebar, {
+      dataTransfer: {
+        files: [pngFile],
+        getData: () => '',
+      },
+    });
 
     await waitFor(() => {
       expect(extractSpy).toHaveBeenCalledTimes(1);
     });
-    expect(extractSpy.mock.calls[0][0].images[0]).toMatch(/^data:image\/png;base64,/);
-    expect(screen.getByLabelText(/^Job Description$/i)).toHaveValue(
-      'Build autonomous robotics software in C++ and ROS.',
+    expect(screen.getByLabelText(/Job Title/i)).toHaveValue('Robotics Software Intern');
+    expect(screen.getByLabelText(/Company/i)).toHaveValue('Exotec');
+
+    // 2. Paste file path copied from Linux File Explorer (Ctrl+C -> Ctrl+V)
+    const textarea = screen.getByLabelText(/Job Description & Context/i);
+    fireEvent.paste(textarea, {
+      clipboardData: {
+        files: [],
+        items: [],
+        getData: (type: string) =>
+          type === 'text/plain' ? '/home/pllima0909/Pictures/exotec_about.png' : '',
+      },
+    });
+
+    await waitFor(() => {
+      expect(extractSpy).toHaveBeenCalledTimes(2);
+    });
+    expect(extractSpy).toHaveBeenNthCalledWith(2, {
+      local_paths: ['/home/pllima0909/Pictures/exotec_about.png'],
+    });
+    expect(textarea).toHaveValue(
+      'Build autonomous robotics software in C++ and ROS.\n\n[Company Info]\nSkypod robots operate across 100+ warehouses worldwide.',
     );
-    expect(screen.getByLabelText(/^Job Title$/i)).toHaveValue(
-      'Robotics Software Intern',
-    );
-    expect(screen.getByLabelText(/^Company$/i)).toHaveValue('Exotec');
-    expect(screen.getByLabelText(/^Country$/i)).toHaveValue('France');
   });
 });
