@@ -354,7 +354,7 @@ class TestPromptGenerators(unittest.TestCase):
         self.assertIn("Target Language: English (en)", prompt)
         self.assertIn('{"name": "Test User"}', prompt)
         self.assertIn(
-            "STRICTLY obey any `[TARGET MATCH]` cardinality caps and total entry limits",
+            "STRICTLY obey any `[TARGET MATCH]` cardinality caps",
             prompt,
         )
         self.assertIn("[TARGET MATCH]", prompt)
@@ -494,6 +494,42 @@ class TestPromptGenerators(unittest.TestCase):
         self.assertIn("NEVER output resume sections", prompt)
         self.assertIn("NEVER emit `[TARGET MATCH]` or `[SECONDARY ENTRY]` tags", prompt)
         self.assertNotIn("Which `educations`, `experiences`, `projects`", prompt)
+
+    def test_prompts_align_with_gold_standard_resume_and_cover_letter_rules(self):
+        """Verify canonical section order, mailto header, bold rules, and dates."""
+        for strat in ("targeted_resume", "networking_resume", "generalist_online_resume"):
+            rules = get_strategy_rules(strat)
+            self.assertIn("Professional Summary", rules)
+            self.assertIn("NEVER `Professional Objective`", rules)
+            self.assertIn("immediately after `Education`", rules)
+            self.assertIn("use '**word**' for bold ('\\textbf{word}')", rules)
+            self.assertIn("and '*word*' for italic ('\\textit{word}')", rules)
+            self.assertIn("Expected: Jun 2027", rules)
+            self.assertIn("abbreviated month names", rules)
+
+        coder_resume = get_coder_prompt(
+            filtered_content="Blueprint",
+            document_type="resume",
+            strategy="targeted_resume",
+        )
+        self.assertIn(r"\href{mailto:<email>}{<email>}", coder_resume)
+        self.assertIn("CANDIDATEEMAILTOKEN", coder_resume)
+        self.assertIn(r"\hfill\textit{\footnotesize * Additional projects", coder_resume)
+        self.assertIn("Positional arguments are FIXED", coder_resume)
+
+        cl_rules = get_strategy_rules("targeted_resume", document_type="cover_letter")
+        self.assertIn("NO `fontawesome5` icons", cl_rules)
+        self.assertIn("ONLY line 1 (team/department name)", cl_rules)
+        self.assertIn("NEVER bare `\\today`", cl_rules)
+        self.assertIn("use '**word**' for bold ('\\textbf{word}')", cl_rules)
+
+        reasoner_resume = get_reasoner_prompt(
+            job_description="Quant Analyst",
+            professional_data={"name": "Pedro"},
+            strategy="targeted_resume",
+        )
+        self.assertIn("NEVER condense, truncate, or strip `**bold**` markers", reasoner_resume)
+        self.assertIn("Expected: Jun 2027", reasoner_resume)
 
 
 if __name__ == "__main__":
