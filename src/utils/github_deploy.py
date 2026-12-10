@@ -38,6 +38,34 @@ class GitHubDeployClient:
         """Return True when token, owner/repo, workflow filename, and ref are all set."""
         return all((self.token, self.repo, self.workflow, self.ref)) and "/" in self.repo
 
+    def ping(self, *, timeout: float = 2.5) -> tuple[bool, str]:
+        """Verify the GitHub PAT and target Actions workflow are accessible."""
+        if not self.is_configured():
+            return (False, "GitHub auto-deploy is not configured.")
+
+        endpoint = (
+            f"https://api.github.com/repos/{self.repo}/actions/workflows/{self.workflow}"
+        )
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }
+        try:
+            if self._http_client is not None:
+                response = self._http_client.get(endpoint, headers=headers)
+            else:
+                with httpx.Client(timeout=timeout) as client:
+                    response = client.get(endpoint, headers=headers)
+            if response.status_code == 200:
+                return (True, f"Verified workflow '{self.workflow}' on {self.repo}.")
+            return (
+                False,
+                f"GitHub workflow check failed (HTTP {response.status_code}). Check PAT/permissions.",
+            )
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            return (False, f"GitHub API unreachable: {type(exc).__name__}.")
+
     def trigger_portfolio_deploy(self) -> bool:
         """
         Fire a `workflow_dispatch` request to rebuild and redeploy PLL-Portfolio.

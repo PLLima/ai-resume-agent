@@ -62,8 +62,8 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
     )
 
     @api.get("/api/health", response_model=HealthResponse)
-    def health_check() -> HealthResponse:
-        return studio.get_health()
+    def health_check(probe: bool = False) -> HealthResponse:
+        return studio.get_health(live_probe=probe)
 
     @api.post("/api/strategy/resolve", response_model=StrategyResolutionSchema)
     def resolve_strategy(req: ResolveStrategyRequest) -> StrategyResolutionSchema:

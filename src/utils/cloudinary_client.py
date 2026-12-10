@@ -172,6 +172,30 @@ class CloudinaryClient:
         """Return True when valid Cloudinary credentials are available."""
         return self.credentials is not None
 
+    def ping(self, *, timeout: float = 2.5) -> tuple[bool, str]:
+        """Verify live Cloudinary API connectivity and credentials via Admin `/ping`."""
+        if self.credentials is None:
+            return (False, "Cloudinary credentials are not configured.")
+
+        endpoint = (
+            f"https://api.cloudinary.com/v1_1/{self.credentials.cloud_name}/ping"
+        )
+        auth = (self.credentials.api_key, self.credentials.api_secret)
+        try:
+            if self._http_client is not None:
+                response = self._http_client.get(endpoint, auth=auth)
+            else:
+                with httpx.Client(timeout=timeout) as client:
+                    response = client.get(endpoint, auth=auth)
+            if response.status_code == 200:
+                return (True, f"Connected to Cloudinary cloud '{self.credentials.cloud_name}'.")
+            return (
+                False,
+                f"Cloudinary ping failed (HTTP {response.status_code}). Check API key/secret.",
+            )
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            return (False, f"Cloudinary unreachable: {type(exc).__name__}.")
+
     def _require_credentials(self) -> CloudinaryCredentials:
         if self.credentials is None:
             raise RuntimeError(

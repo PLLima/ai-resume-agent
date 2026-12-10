@@ -3,21 +3,35 @@ Application service orchestrating the Document Studio API endpoints and SSE stre
 """
 
 import datetime
-import json
 import logging
 import os
 import shutil
 import uuid
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
+from src.api.pipeline_helpers import (
+    StageModels,
+    StreamContext,
+    StreamProgress,
+    build_job_description,
+    build_stream_context,
+    format_sse_event,
+    load_historical_corpus,
+    resolve_photo_for_document,
+    resolve_role,
+    resolve_target_documents,
+    resolve_target_languages,
+    to_strategy_schema,
+)
 from src.api.schemas import (
     BlueprintResponse,
     CompileLatexRequest,
     CompileResponse,
+    ComponentHealthSchema,
     DiagnosticSchema,
     DocumentType,
     ExtractJdImageRequest,
@@ -37,20 +51,18 @@ from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.company_research import (
     CompanyResearchClient,
-    ResolvedLanguage,
     StrategyResolution,
     format_strategy_context_block,
-    normalize_explicit_language,
 )
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.document_corpus import (
     CorpusQuery,
-    HistoricalCorpus,
     build_exemplar_block,
     calibrate_resolution_with_corpus,
 )
 from src.utils.gemini_research import GeminiCompanyResearcher
 from src.utils.github_deploy import GitHubDeployClient
+from src.utils.health_probes import run_health_probes
 from src.utils.jd_image_extractor import (
     JobDescriptionImageExtractor,
     is_tesseract_available,
@@ -60,12 +72,6 @@ from src.utils.pii_shield import PIIShield
 
 logger = logging.getLogger(__name__)
 
-_DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
-    "networking_resume": "general-tech-in-person-networking",
-    "master_cv": "master-curriculum-vitae",
-    "generalist_online_resume": "generalist-software-engineer",
-}
-
 
 class ProfessionalNotFoundError(LookupError):
     """Raised when no matching professional document exists in MongoDB."""
@@ -73,86 +79,6 @@ class ProfessionalNotFoundError(LookupError):
 
 class ArtifactNotFoundError(LookupError):
     """Raised when an unknown or missing compiled PDF artifact ID is requested."""
-
-
-def format_sse_event(event: str, data: dict[str, Any]) -> str:
-    """Serialize a named Server-Sent Event frame with JSON payload."""
-    payload = json.dumps(data, ensure_ascii=False)
-    return f"event: {event}\ndata: {payload}\n\n"
-
-
-def _resolve_role(role: str | None, strategy: str) -> str:
-    if role and role.strip():
-        return role.strip()
-    return _DEFAULT_ROLE_BY_STRATEGY.get(strategy, "software-engineer-embedded-linux")
-
-
-def _build_job_description(
-    role: str,
-    company: str,
-    country: str,
-    raw_jd: str,
-    strategy_context: str = "",
-) -> str:
-    target_role = (
-        f"{role.replace('-', ' ').title()} at {company.title()} in {country.title()}"
-    )
-    sections = [f"Target Context: {target_role}"]
-    if strategy_context.strip():
-        sections.append(strategy_context.strip())
-    cleaned_jd = raw_jd.strip()
-    if cleaned_jd:
-        sections.append(cleaned_jd)
-    return "\n\n".join(sections)
-
-
-def _to_strategy_schema(resolution: StrategyResolution) -> StrategyResolutionSchema:
-    return StrategyResolutionSchema(
-        strategy=resolution.strategy,
-        cultural_standard=resolution.cultural_standard,
-        resolved_language=resolution.resolved_language,
-        company_type=resolution.company_type,
-        origin_country=resolution.origin_country,
-        rationale=resolution.rationale,
-        company_summary=resolution.company_summary,
-        engineering_focus=resolution.engineering_focus,
-        sources=list(resolution.sources),
-        corpus_precedent=resolution.corpus_precedent,
-    )
-
-
-def _resolve_target_documents(req: GenerateRequest) -> list[DocumentType]:
-    mode = req.document_mode or req.document_type
-    if mode == "both":
-        return ["resume", "cover_letter"]
-    return [mode]
-
-
-def _resolve_target_languages(
-    req: GenerateRequest, fallback_language: ResolvedLanguage
-) -> list[ResolvedLanguage]:
-    if not req.languages:
-        return [fallback_language]
-    resolved: list[ResolvedLanguage] = []
-    for raw in req.languages:
-        norm = normalize_explicit_language(raw)
-        if norm is not None and norm not in resolved:
-            resolved.append(norm)
-    return resolved or [fallback_language]
-
-
-def _resolve_photo_for_document(
-    doc_type: DocumentType,
-    resolution: StrategyResolution,
-    requested_photo: str | None,
-) -> str | None:
-    if doc_type == "cover_letter":
-        return None
-    if requested_photo is not None:
-        return requested_photo
-    if resolution.cultural_standard == "anglo_saxon":
-        return "NONE (Anglo-Saxon standard excludes profile photo)"
-    return None
 
 
 @dataclass(frozen=True)
@@ -164,105 +90,6 @@ class _StudioIntegrations:
     company_research: CompanyResearchClient
     gemini_research: GeminiCompanyResearcher | None
     jd_image_extractor: JobDescriptionImageExtractor
-
-
-@dataclass(frozen=True)
-class _CandidatePayload:
-    """Sanitized MongoDB professional payload paired with its reversible PII shield."""
-
-    sanitized: dict[str, Any]
-    pii_shield: PIIShield = field(default_factory=PIIShield)
-    prof_id: str | None = None
-
-
-@dataclass(frozen=True)
-class _StreamContext:
-    """Immutable shared context across all documents in a single SSE pipeline run."""
-
-    req: GenerateRequest
-    resolution: StrategyResolution
-    resolved_role: str
-    base_job_description: str
-    candidate: _CandidatePayload
-    corpus: HistoricalCorpus = field(default_factory=HistoricalCorpus)
-
-
-def _build_stream_context(
-    req: GenerateRequest,
-    resolution: StrategyResolution,
-    professional_data: dict[str, Any],
-    corpus: HistoricalCorpus,
-    provider: LLMProviderName,
-) -> _StreamContext:
-    resolved_role = _resolve_role(req.role, resolution.strategy)
-    raw_prof_id = professional_data.get("_id")
-    sanitized = sanitize_professional_data(
-        professional_data,
-        resolution.strategy,
-        target_language=resolution.resolved_language,
-    )
-    pii_shield = (
-        PIIShield.from_professional_data(sanitized)
-        if provider == "gemini"
-        else PIIShield()
-    )
-    return _StreamContext(
-        req=req,
-        resolution=resolution,
-        resolved_role=resolved_role,
-        base_job_description=_build_job_description(
-            resolved_role,
-            req.company,
-            req.country,
-            req.job_description,
-            strategy_context=format_strategy_context_block(resolution),
-        ),
-        candidate=_CandidatePayload(
-            sanitized=sanitized,
-            pii_shield=pii_shield,
-            prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
-        ),
-        corpus=corpus,
-    )
-
-
-def _load_historical_corpus(
-    db_client: DatabaseClient, professional_id: Any | None = None
-) -> HistoricalCorpus:
-    """Safely fetch historical resumes and cover letters without failing on empty DB."""
-    try:
-        resumes = db_client.get_historical_documents(
-            "resumes", professional_id=professional_id
-        )
-        cover_letters = db_client.get_historical_documents(
-            "coverLetters", professional_id=professional_id
-        )
-        return HistoricalCorpus(
-            resumes=tuple(resumes) if isinstance(resumes, list) else (),
-            cover_letters=(
-                tuple(cover_letters) if isinstance(cover_letters, list) else ()
-            ),
-        )
-    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-        logger.debug("Skipping historical corpus calibration: %s", exc)
-        return HistoricalCorpus()
-
-
-@dataclass(frozen=True)
-class _StageModels:
-    """Instantiated Reasoner and Coder agents plus warm keep_alive policy."""
-
-    reasoner: ReasonerAgent
-    coder: CoderAgent
-    warm_keep_alive: float | str
-
-
-@dataclass
-class _StreamProgress:
-    """Mutable cross-document progress tracked during a single SSE stream run."""
-
-    resume_blueprint: str = ""
-    all_succeeded: bool = True
 
 
 class DocumentStudioService:
@@ -415,11 +242,17 @@ class DocumentStudioService:
             page_overflow=result.page_overflow,
         )
 
-    def get_health(self) -> HealthResponse:
-        """Return runtime status and configured hybrid provider parameters."""
+    def get_health(self, *, live_probe: bool = False) -> HealthResponse:
+        """Return runtime status and per-component live or static diagnostics."""
         active_provider = Config.resolve_provider(None)
+        probe_results = run_health_probes(
+            cloudinary_client=self._integrations.cloudinary,
+            github_deploy=self._integrations.github_deploy,
+            live_probe=live_probe,
+        )
         return HealthResponse(
             status="ok",
+            probed=live_probe,
             active_provider=active_provider,
             gemini_configured=Config.is_gemini_configured(),
             gemini_model=Config.GEMINI_REASONER_MODEL,
@@ -434,6 +267,16 @@ class DocumentStudioService:
             pdflatex_available=shutil.which("pdflatex") is not None,
             cloudinary_configured=self._integrations.cloudinary.is_configured(),
             github_deploy_configured=self._integrations.github_deploy.is_configured(),
+            components=[
+                ComponentHealthSchema(
+                    id=item.component_id,
+                    name=item.name,
+                    status=item.status,
+                    detail=item.detail,
+                    required=item.required,
+                )
+                for item in probe_results
+            ],
         )
 
     def get_artifact_pdf_path(self, artifact_id: str) -> str:
@@ -474,7 +317,7 @@ class DocumentStudioService:
             requested_strategy=req.strategy,
             language=req.language,
         )
-        corpus = _load_historical_corpus(self._db_factory())
+        corpus = load_historical_corpus(self._db_factory())
         calibrated = calibrate_resolution_with_corpus(
             resolution,
             CorpusQuery(
@@ -486,7 +329,7 @@ class DocumentStudioService:
             ),
             corpus,
         )
-        return _to_strategy_schema(calibrated)
+        return to_strategy_schema(calibrated)
 
     def run_stage1_blueprint(
         self,
@@ -513,7 +356,7 @@ class DocumentStudioService:
             language=req.language,
         )
         raw_prof_id = professional_data.get("_id")
-        corpus = _load_historical_corpus(db_client, raw_prof_id)
+        corpus = load_historical_corpus(db_client, raw_prof_id)
         query = CorpusQuery(
             company=req.company,
             role=req.role or "",
@@ -524,7 +367,7 @@ class DocumentStudioService:
         resolution = calibrate_resolution_with_corpus(raw_resolution, query, corpus)
         active_strategy = resolution.strategy
         active_language = resolution.resolved_language
-        resolved_role = _resolve_role(req.role, active_strategy)
+        resolved_role = resolve_role(req.role, active_strategy)
         strategy_context = format_strategy_context_block(resolution)
         target_doc: DocumentType = (
             "cover_letter" if req.document_mode == "cover_letter" else req.document_type
@@ -532,7 +375,7 @@ class DocumentStudioService:
         exemplar_block = build_exemplar_block(
             target_doc, active_language, query, corpus
         )
-        job_description = _build_job_description(
+        job_description = build_job_description(
             resolved_role,
             req.company,
             req.country,
@@ -567,7 +410,7 @@ class DocumentStudioService:
             language=active_language,
             strategy=active_strategy,
             document_type=target_doc,
-            strategy_resolution=_to_strategy_schema(resolution),
+            strategy_resolution=to_strategy_schema(resolution),
         )
 
     def compile_latex(self, req: CompileLatexRequest) -> CompileResponse:
@@ -665,9 +508,9 @@ class DocumentStudioService:
 
     def _stream_single_document(
         self,
-        ctx: _StreamContext,
-        models: _StageModels,
-        progress: _StreamProgress,
+        ctx: StreamContext,
+        models: StageModels,
+        progress: StreamProgress,
         doc_type: DocumentType,
         *,
         is_last_doc: bool,
@@ -675,7 +518,7 @@ class DocumentStudioService:
         doc_label = "Resume" if doc_type == "resume" else "Cover Letter"
         active_strategy = ctx.resolution.strategy
         active_language = ctx.resolution.resolved_language
-        strategy_schema = _to_strategy_schema(ctx.resolution)
+        strategy_schema = to_strategy_schema(ctx.resolution)
         strategy_context = format_strategy_context_block(ctx.resolution)
 
         lang_tag = active_language.upper()
@@ -745,7 +588,7 @@ class DocumentStudioService:
             },
         )
         coder_keep_alive: float | str = 0 if is_last_doc else models.warm_keep_alive
-        photo_for_doc = _resolve_photo_for_document(
+        photo_for_doc = resolve_photo_for_document(
             doc_type, ctx.resolution, ctx.req.profile_photo
         )
         coder_sections = [strategy_context]
@@ -833,7 +676,7 @@ class DocumentStudioService:
                 return
 
             raw_prof_id = professional_data.get("_id")
-            corpus = _load_historical_corpus(db_client, raw_prof_id)
+            corpus = load_historical_corpus(db_client, raw_prof_id)
             resolution = calibrate_resolution_with_corpus(
                 raw_resolution,
                 CorpusQuery(
@@ -846,7 +689,7 @@ class DocumentStudioService:
                 corpus,
             )
             yield format_sse_event(
-                "strategy", _to_strategy_schema(resolution).model_dump()
+                "strategy", to_strategy_schema(resolution).model_dump()
             )
 
             reasoner = self._create_reasoner(active_provider)
@@ -856,16 +699,16 @@ class DocumentStudioService:
                 if active_provider == "ollama" and reasoner.model_name == coder.model_name
                 else 0
             )
-            models = _StageModels(
+            models = StageModels(
                 reasoner=reasoner,
                 coder=coder,
                 warm_keep_alive=warm_keep_alive,
             )
-            target_docs = _resolve_target_documents(req)
-            target_languages = _resolve_target_languages(
+            target_docs = resolve_target_documents(req)
+            target_languages = resolve_target_languages(
                 req, resolution.resolved_language
             )
-            progress = _StreamProgress()
+            progress = StreamProgress()
 
             is_multi_lang_baseline = all(
                 (
@@ -884,7 +727,7 @@ class DocumentStudioService:
                         requested_strategy=req.strategy,
                         language=lang,
                     )
-                    lang_ctx = _build_stream_context(
+                    lang_ctx = build_stream_context(
                         req,
                         lang_resolution,
                         professional_data,
@@ -899,7 +742,7 @@ class DocumentStudioService:
                         is_last_doc=idx == len(target_languages) - 1,
                     )
             else:
-                ctx = _build_stream_context(
+                ctx = build_stream_context(
                     req,
                     resolution,
                     professional_data,

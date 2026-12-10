@@ -221,6 +221,12 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.assertIs(body["cloudinary_configured"], True)
         self.assertIs(body["github_deploy_configured"], True)
         self.assertIs(body["pdflatex_available"], True)
+        self.assertIs(body["probed"], False)
+        component_ids = [item["id"] for item in body["components"]]
+        self.assertIn("mongodb", component_ids)
+        self.assertIn("gemini", component_ids)
+        self.assertIn("ollama", component_ids)
+        self.assertIn("pdflatex", component_ids)
 
     def test_compile_endpoint_serves_pdf_artifact_and_flags_overflow(self) -> None:
         """Verify POST /api/latex/compile compiles real PDFs and serves them by artifact ID."""

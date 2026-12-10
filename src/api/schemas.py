@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 DocumentType = Literal["resume", "cover_letter"]
 DocumentMode = Literal["resume", "cover_letter", "both"]
 LLMProviderType = Literal["gemini", "ollama"]
+ComponentHealthStatus = Literal["ok", "degraded", "error", "unconfigured"]
 StrategyType = Literal[
     "targeted_resume",
     "networking_resume",
@@ -74,10 +75,21 @@ class DiagnosticSchema(BaseModel):
     severity: str = "error"
 
 
+class ComponentHealthSchema(BaseModel):
+    """Live or configuration health status of an individual backend dependency."""
+
+    id: str
+    name: str
+    status: ComponentHealthStatus
+    detail: str
+    required: bool = True
+
+
 class HealthResponse(BaseModel):
     """Runtime readiness snapshot for the desktop client."""
 
     status: Literal["ok"] = "ok"
+    probed: bool = False
     active_provider: LLMProviderType = "ollama"
     gemini_configured: bool = False
     gemini_model: str = "gemini-4-hydrogen"
@@ -92,6 +104,7 @@ class HealthResponse(BaseModel):
     pdflatex_available: bool
     cloudinary_configured: bool
     github_deploy_configured: bool = False
+    components: list[ComponentHealthSchema] = Field(default_factory=list)
 
 
 class GenerateRequest(BaseModel):
