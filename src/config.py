@@ -3,12 +3,31 @@ Configuration module for the AI Resume Agent.
 """
 
 import os
+from pathlib import Path
 from typing import Literal
 
 from dotenv import load_dotenv
 
-# Load environment variables from .env
-load_dotenv()
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+DOTENV_PATH = PROJECT_ROOT / ".env"
+
+
+def load_project_env(dotenv_path: Path | None = None) -> bool:
+    """
+    Load the repository `.env` file with `override=True` when present.
+
+    Overriding inherited shell variables prevents stale IDE terminal sessions
+    (which often snapshot `.env` at terminal startup) from shadowing updated
+    `.env` model tags or RAM-safe Ollama bounds.
+    """
+    target = dotenv_path if dotenv_path is not None else DOTENV_PATH
+    if target.is_file():
+        return bool(load_dotenv(dotenv_path=target, override=True))
+    return bool(load_dotenv())
+
+
+# Load environment variables from the repository root .env
+load_project_env()
 
 LLMProviderName = Literal["gemini", "ollama"]
 StageName = Literal["reasoner", "coder", "research"]

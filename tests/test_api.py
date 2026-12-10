@@ -116,13 +116,13 @@ class TestDocumentStudioAPI(unittest.TestCase):
         )
 
         self.mock_reasoner = MagicMock()
-        self.mock_reasoner.model_name = "qwen3.5:9b"
+        self.mock_reasoner.model_name = "qwen3.5:4b"
         self.mock_reasoner.analyze_and_filter.return_value = (
             "[TARGET MATCH] Embedded Linux Project"
         )
 
         self.mock_coder = MagicMock()
-        self.mock_coder.model_name = "qwen3.5:9b"
+        self.mock_coder.model_name = "qwen3.5:4b"
         self.mock_coder.generate_latex.return_value = _SAMPLE_ONE_PAGE_TEX
         self.mock_coder.fix_latex.return_value = _SAMPLE_ONE_PAGE_TEX
 

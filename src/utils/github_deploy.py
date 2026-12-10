@@ -38,7 +38,7 @@ class GitHubDeployClient:
         """Return True when token, owner/repo, workflow filename, and ref are all set."""
         return all((self.token, self.repo, self.workflow, self.ref)) and "/" in self.repo
 
-    def ping(self, *, timeout: float = 2.5) -> tuple[bool, str]:
+    def ping(self, *, timeout: float = 3.0) -> tuple[bool, str]:
         """Verify the GitHub PAT and target Actions workflow are accessible."""
         if not self.is_configured():
             return (False, "GitHub auto-deploy is not configured.")
@@ -55,7 +55,10 @@ class GitHubDeployClient:
             if self._http_client is not None:
                 response = self._http_client.get(endpoint, headers=headers)
             else:
-                with httpx.Client(timeout=timeout) as client:
+                with httpx.Client(
+                    timeout=timeout,
+                    transport=httpx.HTTPTransport(retries=1),
+                ) as client:
                     response = client.get(endpoint, headers=headers)
             if response.status_code == 200:
                 return (True, f"Verified workflow '{self.workflow}' on {self.repo}.")

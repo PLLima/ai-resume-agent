@@ -219,7 +219,7 @@ class CloudinaryClient:
         """Return True when valid Cloudinary credentials are available."""
         return self.credentials is not None
 
-    def ping(self, *, timeout: float = 2.5) -> tuple[bool, str]:
+    def ping(self, *, timeout: float = 3.0) -> tuple[bool, str]:
         """Verify live Cloudinary API connectivity and credentials via Admin `/ping`."""
         if self.credentials is None:
             return (False, "Cloudinary credentials are not configured.")
@@ -232,7 +232,10 @@ class CloudinaryClient:
             if self._http_client is not None:
                 response = self._http_client.get(endpoint, auth=auth)
             else:
-                with httpx.Client(timeout=timeout) as client:
+                with httpx.Client(
+                    timeout=timeout,
+                    transport=httpx.HTTPTransport(retries=1),
+                ) as client:
                     response = client.get(endpoint, auth=auth)
             if response.status_code == 200:
                 return (True, f"Connected to Cloudinary cloud '{self.credentials.cloud_name}'.")

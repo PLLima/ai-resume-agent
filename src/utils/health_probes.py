@@ -9,12 +9,14 @@ incurring billable LLM tokens or exposing secret credentials in error text.
 from __future__ import annotations
 
 import shutil
+import time
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Literal
 
 import httpx
 from google import genai
+from google.genai import types
 from pymongo import MongoClient
 
 from src.config import Config
@@ -97,27 +99,42 @@ def _probe_gemini(live_probe: bool) -> ComponentProbeResult:
             required=False,
         )
 
-    try:
-        client = genai.Client(api_key=Config.GEMINI_API_KEY)
-        client.models.get(model=Config.GEMINI_REASONER_MODEL)
-        return ComponentProbeResult(
-            component_id="gemini",
-            name="Gemini API",
-            status="ok",
-            detail=f"Verified access to {Config.GEMINI_REASONER_MODEL}.",
-            required=False,
+    last_exc: Exception | None = None
+    for attempt in range(2):
+        client = genai.Client(
+            api_key=Config.GEMINI_API_KEY,
+            http_options=types.HttpOptions(timeout=5_000),
         )
-    except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-        return ComponentProbeResult(
-            component_id="gemini",
-            name="Gemini API",
-            status="error",
-            detail=(
-                f"Gemini API check failed for {Config.GEMINI_REASONER_MODEL} "
-                f"({type(exc).__name__}). Verify GEMINI_API_KEY and network access."
-            ),
-            required=False,
-        )
+        try:
+            client.models.get(model=Config.GEMINI_REASONER_MODEL)
+            return ComponentProbeResult(
+                component_id="gemini",
+                name="Gemini API",
+                status="ok",
+                detail=f"Verified access to {Config.GEMINI_REASONER_MODEL}.",
+                required=False,
+            )
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            last_exc = exc
+            if isinstance(exc, httpx.ConnectError) and attempt == 0:
+                time.sleep(0.15)
+                continue
+            break
+        finally:
+            if hasattr(client, "close"):
+                client.close()
+
+    return ComponentProbeResult(
+        component_id="gemini",
+        name="Gemini API",
+        status="error",
+        detail=(
+            f"Gemini API check failed for {Config.GEMINI_REASONER_MODEL} "
+            f"({type(last_exc).__name__ if last_exc is not None else 'Error'}). "
+            "Verify GEMINI_API_KEY and network access."
+        ),
+        required=False,
+    )
 
 
 def _matches_ollama_model(installed_names: set[str], target_model: str) -> bool:
@@ -127,25 +144,35 @@ def _matches_ollama_model(installed_names: set[str], target_model: str) -> bool:
     )
 
 
-def _probe_ollama(live_probe: bool, timeout: float = 1.5) -> ComponentProbeResult:
-    target_model = Config.REASONER_MODEL
+def _probe_ollama(live_probe: bool, timeout: float = 2.0) -> ComponentProbeResult:
+    required_models = list(
+        dict.fromkeys(
+            model.strip()
+            for model in (Config.REASONER_MODEL, Config.CODER_MODEL)
+            if model.strip()
+        )
+    )
+    model_summary = ", ".join(required_models) if required_models else Config.REASONER_MODEL
     if not live_probe:
         return ComponentProbeResult(
             component_id="ollama",
-            name="Ollama (Local 4B)",
+            name="Local Ollama",
             status="ok",
-            detail=f"Configured for {target_model} at {Config.OLLAMA_HOST}.",
+            detail=f"Configured for {model_summary} at {Config.OLLAMA_HOST}.",
             required=False,
         )
 
     url = f"{Config.OLLAMA_HOST.rstrip('/')}/api/tags"
     try:
-        with httpx.Client(timeout=timeout) as client:
+        with httpx.Client(
+            timeout=timeout,
+            transport=httpx.HTTPTransport(retries=1),
+        ) as client:
             response = client.get(url)
         if response.status_code != 200:
             return ComponentProbeResult(
                 component_id="ollama",
-                name="Ollama (Local 4B)",
+                name="Local Ollama",
                 status="error",
                 detail=f"Ollama returned HTTP {response.status_code} at {Config.OLLAMA_HOST}.",
                 required=False,
@@ -157,28 +184,36 @@ def _probe_ollama(live_probe: bool, timeout: float = 1.5) -> ComponentProbeResul
             for item in raw_models
             if isinstance(item, dict) and item.get("name")
         }
-        if _matches_ollama_model(installed, target_model):
+        missing = [
+            model
+            for model in required_models
+            if not _matches_ollama_model(installed, model)
+        ]
+        if not missing:
+            installed_label = ", ".join(f"'{model}'" for model in required_models)
             return ComponentProbeResult(
                 component_id="ollama",
-                name="Ollama (Local 4B)",
+                name="Local Ollama",
                 status="ok",
-                detail=f"Ollama running with '{target_model}' installed.",
+                detail=f"Ollama running with {installed_label} installed.",
                 required=False,
             )
+        missing_label = ", ".join(f"'{model}'" for model in missing)
+        pull_commands = "; ".join(f"ollama pull {model}" for model in missing)
         return ComponentProbeResult(
             component_id="ollama",
-            name="Ollama (Local 4B)",
+            name="Local Ollama",
             status="degraded",
             detail=(
-                f"Ollama is running, but '{target_model}' is not pulled "
-                f"(run: ollama pull {target_model})."
+                f"Ollama is running, but {missing_label} is not pulled "
+                f"(run: {pull_commands})."
             ),
             required=False,
         )
     except Exception:  # noqa: BLE001  # pylint: disable=broad-exception-caught
         return ComponentProbeResult(
             component_id="ollama",
-            name="Ollama (Local 4B)",
+            name="Local Ollama",
             status="error",
             detail=f"Ollama daemon unreachable at {Config.OLLAMA_HOST}.",
             required=False,
@@ -209,7 +244,7 @@ def _probe_tesseract() -> ComponentProbeResult:
         detail=(
             "Tesseract OCR binary found on PATH."
             if available
-            else "Tesseract OCR not installed (needed for offline Local 4B screenshot import)."
+            else "Tesseract OCR not installed (needed for offline local screenshot import)."
         ),
         required=False,
     )
