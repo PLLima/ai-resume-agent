@@ -47,12 +47,12 @@ This document tracks visual, UX, prompt, LaTeX, and cost-optimization issues ide
 ### Summary Section & Emphasis Rules
 - **`Summary` vs. `Professional Summary` Title (Screenshot 4):**
   - `MASTER_CV_STRATEGY` Rule 2 in [strategy_rules.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/prompts/strategy_rules.py) currently specifies `Summary`, causing English Master CVs to emit `\section{Summary}` instead of `\section{Professional Summary}`. Standardize all tiers (`master_cv`, `generalist_online_resume`, `targeted_resume`, `networking_resume`) to `Professional Summary` (localized: `Profil professionnel` [FR], `Resumo Profissional` [PT-BR]).
-- **MongoDB `i18n_strings.about` Rendered Italic Instead of Bold (Screenshots 4, 7, 9):**
-  - *Root Cause ([data_sanitizer.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/utils/data_sanitizer.py)):* `_PROSE_EMPHASIS_FIELDS` omitted `"about"` and `"tagline"`, leaving MongoDB's single-asterisk `*...*` bold spans inside `i18n_strings.about` unnormalized, so Stage 2 converted them into `\textit{...}` instead of `\textbf{...}`. Add `"about"` and `"tagline"` to `_PROSE_EMPHASIS_FIELDS`.
+- **MongoDB `i18n_strings.about` Rendered Italic Instead of Bold (Screenshots 4, 7, 9) — [FIXED in `data_sanitizer.py`]:**
+  - *Root Cause ([data_sanitizer.py](file:///home/pllima0909/Documents/Git/ai-resume-agent/src/utils/data_sanitizer.py)):* `_PROSE_EMPHASIS_FIELDS` omitted `"about"` and `"tagline"`, leaving MongoDB's single-asterisk `*...*` bold spans inside `i18n_strings.about` unnormalized, so Stage 2 converted them into `\textit{...}` instead of `\textbf{...}`. Added `"about"` and `"tagline"` to `_PROSE_EMPHASIS_FIELDS`.
 - **Professional Summary Paragraph Indentation Tab (Screenshots 7 & 9):**
   - Add a subtle first-line indentation tab (`\hspace*{1.2em}` or `\indent`) at the start of the `Professional Summary` paragraph across `master_cv`, `generalist_online_resume`, and `targeted_resume` (leaving `networking_resume` flush-left for its bold uppercase availability headline).
-- **Remove Hallucinated `focusAreas` Blocks (Screenshot 7):**
-  - French and Portuguese Master CVs emitted unsolicited `Apprentissage automatique : ...` / `Áreas de Foco:` lines below the summary from MongoDB `focusAreas`. Strip `"focusAreas"` completely in `compact_professional_data_for_llm()` across all strategies/document types and explicitly forbid rendering focus-area lists on any resume or CV.
+- **Remove Hallucinated `focusAreas` Blocks (Screenshot 7) — [DATA PAYLOAD FIXED in `data_sanitizer.py`]:**
+  - French and Portuguese Master CVs emitted unsolicited `Apprentissage automatique : ...` / `Áreas de Foco:` lines below the summary from MongoDB `focusAreas` (and prepended `i18n_strings.tagline`). Stripped `"focusAreas"` and `i18n_strings.tagline` completely in `compact_professional_data_for_llm()` across all strategies/document types; prompt guardrails follow in the prompt alignment step.
 
 ### Header & Hyperlinks Across Languages and Tiers
 - **Missing `|` Separators on French Continental / Master CV Headers (Screenshot 6):**

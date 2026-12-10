@@ -36,6 +36,41 @@ ResolvedStrategy = Literal[
     "generalist_online_resume",
 ]
 
+
+def resolve_application_tier(
+    requested_strategy: str, role: str = ""
+) -> ResolvedStrategy:
+    """
+    Resolve the document strategy tier without inspecting job description boilerplate.
+
+    Explicit tiers (`targeted_resume`, `networking_resume`, `master_cv`,
+    `generalist_online_resume`, and legacy aliases) are honored verbatim. When
+    `requested_strategy` is `"auto"`, only an explicit career-fair / handout role
+    label selects `"networking_resume"`; standard job applications always resolve
+    to `"targeted_resume"` even if the posting text mentions campus events.
+    """
+    valid_tiers: dict[str, ResolvedStrategy] = {
+        "targeted_resume": "targeted_resume",
+        "online_ats": "targeted_resume",
+        "general": "targeted_resume",
+        "networking_resume": "networking_resume",
+        "in_person": "networking_resume",
+        "master_cv": "master_cv",
+        "generalist_online_resume": "generalist_online_resume",
+    }
+    normalized = requested_strategy.strip().lower()
+    if normalized in valid_tiers:
+        return valid_tiers[normalized]
+
+    role_hint = role.strip().lower()
+    if any(
+        phrase in role_hint
+        for phrase in ("career fair", "forum entreprises", "networking handout")
+    ):
+        return "networking_resume"
+    return "targeted_resume"
+
+
 _USER_AGENT = "AI-Resume-Architect/0.1 (local desktop studio)"
 
 _ANGLO_SAXON_COUNTRIES: frozenset[str] = frozenset(
@@ -761,8 +796,8 @@ class CompanyResearchClient:
         Resolve active strategy tier, 9-archetype employer profile, target language,
         and Anglo-Saxon vs. Continental standard using dual-query web research and JD signals.
         """
-        resolved_strategy: ResolvedStrategy = self._resolve_tier(
-            requested_strategy, role, job_description
+        resolved_strategy: ResolvedStrategy = resolve_application_tier(
+            requested_strategy, role
         )
         explicit_lang = normalize_explicit_language(language)
 
@@ -829,21 +864,9 @@ class CompanyResearchClient:
 
     @staticmethod
     def _resolve_tier(
-        requested_strategy: str, role: str, job_description: str
+        requested_strategy: str, role: str, _job_description: str = ""
     ) -> ResolvedStrategy:
-        valid_tiers: dict[str, ResolvedStrategy] = {
-            "targeted_resume": "targeted_resume",
-            "networking_resume": "networking_resume",
-            "master_cv": "master_cv",
-            "generalist_online_resume": "generalist_online_resume",
-        }
-        if requested_strategy in valid_tiers:
-            return valid_tiers[requested_strategy]
-
-        combined_hint = f"{role} {job_description}".lower()
-        if "career fair" in combined_hint or "forum entreprises" in combined_hint:
-            return "networking_resume"
-        return "targeted_resume"
+        return resolve_application_tier(requested_strategy, role)
 
     @staticmethod
     def _earliest_origin_match(text: str) -> str:

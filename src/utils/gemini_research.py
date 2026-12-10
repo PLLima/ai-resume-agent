@@ -23,6 +23,7 @@ from src.utils.company_research import (
     StrategyResolution,
     detect_text_language,
     normalize_explicit_language,
+    resolve_application_tier,
 )
 
 logger = logging.getLogger(__name__)
@@ -57,24 +58,6 @@ _VALID_LANGUAGES: dict[str, ResolvedLanguage] = {
 }
 
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.IGNORECASE | re.DOTALL)
-
-
-def _resolve_application_tier(
-    requested_strategy: str, role: str, job_description: str
-) -> ResolvedStrategy:
-    valid_tiers: dict[str, ResolvedStrategy] = {
-        "targeted_resume": "targeted_resume",
-        "networking_resume": "networking_resume",
-        "master_cv": "master_cv",
-        "generalist_online_resume": "generalist_online_resume",
-    }
-    if requested_strategy in valid_tiers:
-        return valid_tiers[requested_strategy]
-
-    combined_hint = f"{role} {job_description}".lower()
-    if "career fair" in combined_hint or "forum entreprises" in combined_hint:
-        return "networking_resume"
-    return "targeted_resume"
 
 
 def _build_research_prompt(
@@ -198,9 +181,7 @@ class GeminiCompanyResearcher:
         Resolve employer profile, target language, and CV standard via Gemini
         Google Search grounding, falling back to `CompanyResearchClient` on any issue.
         """
-        resolved_strategy = _resolve_application_tier(
-            requested_strategy, role, job_description
-        )
+        resolved_strategy = resolve_application_tier(requested_strategy, role)
         cleaned_company = company.strip()
 
         if any(

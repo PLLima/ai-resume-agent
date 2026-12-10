@@ -13,6 +13,7 @@ from src.utils.company_research import (
     StrategyResolution,
     detect_text_language,
     format_strategy_context_block,
+    resolve_application_tier,
 )
 
 
@@ -378,6 +379,47 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
         self.assertEqual(res.company_type, "multinational")
         self.assertEqual(res.cultural_standard, "continental")
         self.assertEqual(res.resolved_language, "fr")
+
+    def test_career_fair_boilerplate_in_jd_does_not_flip_targeted_to_networking(
+        self,
+    ) -> None:
+        """
+        Regression test (Screenshot 11): campus 'career fair' or 'forum entreprises'
+        mentions inside a job posting must NOT flip auto or targeted_resume to
+        networking_resume; only explicit networking_resume or a career-fair role label may.
+        """
+        jd_with_boilerplate = (
+            "Quantitative Research & Risk Analyst off-cycle internship in Paris. "
+            "Meet our recruiting team at your university career fair or forum entreprises "
+            "and submit your online application."
+        )
+        self.assertEqual(
+            resolve_application_tier("auto", "Quantitative Research & Risk Analyst"),
+            "targeted_resume",
+        )
+        self.assertEqual(
+            resolve_application_tier("targeted_resume", "Career Fair Handout"),
+            "targeted_resume",
+        )
+        self.assertEqual(
+            resolve_application_tier("auto", "Forum Entreprises Handout"),
+            "networking_resume",
+        )
+
+        def _offline(_request: httpx.Request) -> httpx.Response:
+            raise httpx.ConnectError("offline")
+
+        with httpx.Client(transport=httpx.MockTransport(_offline)) as http:
+            client = CompanyResearchClient(http_client=http)
+            res = client.resolve_strategy(
+                company="JPMorganChase",
+                role="Quantitative Research & Risk Analyst",
+                country="France",
+                job_description=jd_with_boilerplate,
+                requested_strategy="auto",
+                language="auto",
+            )
+        self.assertEqual(res.strategy, "targeted_resume")
 
 
 if __name__ == "__main__":

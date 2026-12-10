@@ -53,17 +53,22 @@ _PROSE_EMPHASIS_FIELDS: frozenset[str] = frozenset(
         "highlights",
         "summary",
         "description",
+        "about",
+        "tagline",
     }
 )
 _DB_SINGLE_ASTERISK_BOLD_RE = re.compile(
     r"(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)"
 )
+_YEAR_PREFIX_RE = re.compile(r"^(\d{4})")
 _INTERNAL_DB_KEYS: frozenset[str] = frozenset(
     {
         "_id",
         "displayOrder",
         "showOnWebsite",
         "priorityScore",
+        "displayTitle",
+        "linkText",
         "createdAt",
         "updatedAt",
         "__v",
@@ -301,7 +306,7 @@ def _is_ongoing_education(item: Any) -> bool:
 
 
 def _compact_education(
-    entries: Any, *, one_page_scope: bool
+    entries: Any, *, one_page_scope: bool, drop_resume_summary: bool = False
 ) -> list[Any] | Any:
     if not isinstance(entries, list):
         return entries
@@ -318,15 +323,28 @@ def _compact_education(
             compacted.append(item)
             continue
         entry = dict(item)
+        timeline = entry.get("timeline")
+        if isinstance(timeline, dict):
+            cleaned_timeline = dict(timeline)
+            cleaned_timeline.pop("startDate", None)
+            entry["timeline"] = cleaned_timeline
         if one_page_scope:
             entry.pop("detailedDescription", None)
             entry.pop("highlights", None)
+            entry.pop("briefDescription", None)
+        elif drop_resume_summary:
+            entry.pop("resumeDescription", None)
             entry.pop("briefDescription", None)
         compacted.append(entry)
     return compacted
 
 
-def _compact_entries(entries: Any, *, drop_detailed: bool) -> list[Any] | Any:
+def _compact_entries(
+    entries: Any,
+    *,
+    drop_detailed: bool = False,
+    drop_brief_when_detailed: bool = False,
+) -> list[Any] | Any:
     if not isinstance(entries, list):
         return entries
     result: list[Any] = []
@@ -337,8 +355,71 @@ def _compact_entries(entries: Any, *, drop_detailed: bool) -> list[Any] | Any:
         entry = dict(item)
         if drop_detailed:
             entry.pop("detailedDescription", None)
+        elif drop_brief_when_detailed and entry.get("detailedDescription"):
+            entry.pop("briefDescription", None)
         result.append(entry)
     return result
+
+
+def _achievement_latest_date(item: Any) -> str:
+    if not isinstance(item, dict):
+        return ""
+    raw_dates = item.get("dateIssued")
+    if isinstance(raw_dates, list):
+        cleaned = [str(d).strip() for d in raw_dates if str(d).strip()]
+        return max(cleaned) if cleaned else ""
+    if isinstance(raw_dates, str):
+        return raw_dates.strip()
+    return ""
+
+
+def _format_achievement_date_issued(raw_dates: Any) -> Any:
+    """
+    Format multi-date `dateIssued` arrays (`['2018-11', '2019-11']`) into
+    year-only `'2018 & 2019'` strings while unwrapping single-date arrays
+    (`['2025-09']` -> `'2025-09'`).
+    """
+    if not isinstance(raw_dates, list):
+        return raw_dates
+    cleaned = [str(d).strip() for d in raw_dates if str(d).strip()]
+    if not cleaned:
+        return raw_dates
+    if len(cleaned) == 1:
+        return cleaned[0]
+
+    years: list[str] = []
+    for token in sorted(cleaned):
+        match = _YEAR_PREFIX_RE.match(token)
+        if match is None:
+            return cleaned
+        year = match.group(1)
+        if year not in years:
+            years.append(year)
+    return " & ".join(years) if len(years) > 1 else years[0]
+
+
+def _compact_achievements(entries: Any) -> list[Any] | Any:
+    if not isinstance(entries, list):
+        return entries
+    by_title = sorted(
+        entries,
+        key=lambda item: (
+            _extract_first_str(item.get("event")).casefold()
+            if isinstance(item, dict)
+            else ""
+        ),
+    )
+    ordered = sorted(by_title, key=_achievement_latest_date, reverse=True)
+    compacted: list[Any] = []
+    for item in ordered:
+        if not isinstance(item, dict):
+            compacted.append(item)
+            continue
+        entry = dict(item)
+        if "dateIssued" in entry:
+            entry["dateIssued"] = _format_achievement_date_issued(entry["dateIssued"])
+        compacted.append(entry)
+    return compacted
 
 
 def _build_skill_id_lookup(skills: Any) -> dict[str, tuple[str, str]]:
@@ -451,16 +532,34 @@ def compact_professional_data_for_llm(
             )
 
     compacted: dict[str, Any] = _strip_internal_keys(working)
+    compacted.pop("focusAreas", None)
+
+    if isinstance(compacted.get("i18n_strings"), dict):
+        i18n_copy = dict(compacted["i18n_strings"])
+        i18n_copy.pop("tagline", None)
+        if i18n_copy:
+            compacted["i18n_strings"] = i18n_copy
+        else:
+            compacted.pop("i18n_strings", None)
 
     if "skills" in compacted:
         compacted["skills"] = _compact_skills(
             compacted["skills"], omit_soft_skills=omit_soft
         )
 
-    if "education" in compacted and (is_one_page_resume or is_cover_letter):
+    if "education" in compacted:
         compacted["education"] = _compact_education(
-            compacted["education"], one_page_scope=True
+            compacted["education"],
+            one_page_scope=is_one_page_resume or is_cover_letter,
+            drop_resume_summary=is_master,
         )
+
+    if is_master:
+        for section in ("projects", "experiences", "volunteering"):
+            if section in compacted:
+                compacted[section] = _compact_entries(
+                    compacted[section], drop_brief_when_detailed=True
+                )
 
     drop_detailed = not is_cover_letter and strategy in {
         "generalist_online_resume",
@@ -478,6 +577,9 @@ def compact_professional_data_for_llm(
         compacted.pop("volunteering", None)
         if strategy == "networking_resume":
             compacted.pop("achievements", None)
+
+    if "achievements" in compacted:
+        compacted["achievements"] = _compact_achievements(compacted["achievements"])
 
     if is_cover_letter:
         compacted.pop("volunteering", None)
