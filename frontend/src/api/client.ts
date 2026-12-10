@@ -122,119 +122,35 @@ export class StudioApiClient {
     this.baseUrl = baseUrl.replace(/\/+$/, '');
   }
 
-  public getArtifactPdfUrl(artifactId: string): string {
-    return `${this.baseUrl}/api/artifacts/${encodeURIComponent(artifactId)}/pdf`;
+  private async performFetch(
+    path: string,
+    init: RequestInit,
+  ): Promise<Response> {
+    const method = (init.method ?? 'GET').toUpperCase();
+    const startedAt = Date.now();
+    try {
+      return await fetch(`${this.baseUrl}${path}`, init);
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') {
+        throw err;
+      }
+      const elapsedSec = ((Date.now() - startedAt) / 1000).toFixed(1);
+      const rawMessage = err instanceof Error ? err.message : String(err);
+      throw new ApiError(
+        `Request failed (${method} ${path} after ${elapsedSec}s): ${rawMessage}. ` +
+          'The local FastAPI backend may have restarted, timed out, or returned an unhandled error — check System Diagnostics or the terminal log.',
+        0,
+      );
+    }
   }
 
-  public async fetchHealth(
-    signal?: AbortSignal,
-    probe = true,
-  ): Promise<HealthResponse> {
-    const query = probe ? '?probe=true' : '';
-    const response = await fetch(`${this.baseUrl}/api/health${query}`, {
-      method: 'GET',
-      signal,
-    });
-    return parseJsonResponse<HealthResponse>(response);
-  }
-
-  public async resolveStrategy(
-    payload: ResolveStrategyRequest,
-    signal?: AbortSignal,
-  ): Promise<StrategyResolution> {
-    const response = await fetch(`${this.baseUrl}/api/strategy/resolve`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<StrategyResolution>(response);
-  }
-
-  public async extractJdFromImages(
-    payload: ExtractJdImageRequest,
-    signal?: AbortSignal,
-  ): Promise<ExtractJdImageResponse> {
-    const response = await fetch(`${this.baseUrl}/api/jd/extract-image`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<ExtractJdImageResponse>(response);
-  }
-
-  public async generateBlueprint(
-    payload: GenerateRequest,
-    signal?: AbortSignal,
-  ): Promise<BlueprintResponse> {
-    const response = await fetch(`${this.baseUrl}/api/pipeline/blueprint`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<BlueprintResponse>(response);
-  }
-
-  public async generateLatex(
-    payload: GenerateLatexRequest,
-    signal?: AbortSignal,
-  ): Promise<LatexGenerationResponse> {
-    const response = await fetch(`${this.baseUrl}/api/pipeline/latex`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<LatexGenerationResponse>(response);
-  }
-
-  public async compileLatex(
-    payload: CompileLatexRequest,
-    signal?: AbortSignal,
-  ): Promise<CompileResponse> {
-    const response = await fetch(`${this.baseUrl}/api/latex/compile`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<CompileResponse>(response);
-  }
-
-  public async fixLatex(
-    payload: FixLatexRequest,
-    signal?: AbortSignal,
-  ): Promise<LatexGenerationResponse> {
-    const response = await fetch(`${this.baseUrl}/api/latex/fix`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<LatexGenerationResponse>(response);
-  }
-
-  public async saveDocument(
-    payload: SaveDocumentRequest,
-    signal?: AbortSignal,
-  ): Promise<SaveDocumentResponse> {
-    const response = await fetch(`${this.baseUrl}/api/documents/save`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal,
-    });
-    return parseJsonResponse<SaveDocumentResponse>(response);
-  }
-
-  public async streamPipeline(
-    payload: GenerateRequest,
+  private async streamSsePost(
+    path: string,
+    payload: unknown,
     onEvent: (event: StreamEvent) => void,
     signal?: AbortSignal,
   ): Promise<void> {
-    const response = await fetch(`${this.baseUrl}/api/pipeline/stream`, {
+    const response = await this.performFetch(path, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
@@ -284,6 +200,129 @@ export class StudioApiClient {
     } finally {
       reader.releaseLock();
     }
+  }
+
+  public getArtifactPdfUrl(artifactId: string): string {
+    return `${this.baseUrl}/api/artifacts/${encodeURIComponent(artifactId)}/pdf`;
+  }
+
+  public async fetchHealth(
+    signal?: AbortSignal,
+    probe = true,
+  ): Promise<HealthResponse> {
+    const query = probe ? '?probe=true' : '';
+    const response = await this.performFetch(`/api/health${query}`, {
+      method: 'GET',
+      signal,
+    });
+    return parseJsonResponse<HealthResponse>(response);
+  }
+
+  public async resolveStrategy(
+    payload: ResolveStrategyRequest,
+    signal?: AbortSignal,
+  ): Promise<StrategyResolution> {
+    const response = await this.performFetch('/api/strategy/resolve', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<StrategyResolution>(response);
+  }
+
+  public async extractJdFromImages(
+    payload: ExtractJdImageRequest,
+    signal?: AbortSignal,
+  ): Promise<ExtractJdImageResponse> {
+    const response = await this.performFetch('/api/jd/extract-image', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<ExtractJdImageResponse>(response);
+  }
+
+  public async generateBlueprint(
+    payload: GenerateRequest,
+    signal?: AbortSignal,
+  ): Promise<BlueprintResponse> {
+    const response = await this.performFetch('/api/pipeline/blueprint', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<BlueprintResponse>(response);
+  }
+
+  public async generateLatex(
+    payload: GenerateLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<LatexGenerationResponse> {
+    const response = await this.performFetch('/api/pipeline/latex', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<LatexGenerationResponse>(response);
+  }
+
+  public async streamGenerateLatex(
+    payload: GenerateLatexRequest,
+    onEvent: (event: StreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.streamSsePost('/api/pipeline/latex/stream', payload, onEvent, signal);
+  }
+
+  public async compileLatex(
+    payload: CompileLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<CompileResponse> {
+    const response = await this.performFetch('/api/latex/compile', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<CompileResponse>(response);
+  }
+
+  public async fixLatex(
+    payload: FixLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<LatexGenerationResponse> {
+    const response = await this.performFetch('/api/latex/fix', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<LatexGenerationResponse>(response);
+  }
+
+  public async saveDocument(
+    payload: SaveDocumentRequest,
+    signal?: AbortSignal,
+  ): Promise<SaveDocumentResponse> {
+    const response = await this.performFetch('/api/documents/save', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<SaveDocumentResponse>(response);
+  }
+
+  public async streamPipeline(
+    payload: GenerateRequest,
+    onEvent: (event: StreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    return this.streamSsePost('/api/pipeline/stream', payload, onEvent, signal);
   }
 }
 

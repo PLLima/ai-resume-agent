@@ -34,6 +34,19 @@ describe('extractSseFrames', () => {
     ]);
     expect(second.remainder).toBe('');
   });
+
+  it('ignores SSE comment keepalive frames cleanly', () => {
+    const parsed = extractSseFrames(
+      ': keepalive\n\nevent: status\ndata: {"stage":"coder","message":"Generating..."}\n\n: keepalive\n\n',
+    );
+    expect(parsed.events).toEqual([
+      {
+        event: 'status',
+        data: { stage: 'coder', message: 'Generating...' },
+      },
+    ]);
+    expect(parsed.remainder).toBe('');
+  });
 });
 
 describe('StudioApiClient', () => {
@@ -231,6 +244,86 @@ describe('StudioApiClient', () => {
         data: { success: true, document_types: ['resume', 'cover_letter'] },
       },
     ]);
+
+    vi.unstubAllGlobals();
+  });
+
+  it('streams Stage 2 LaTeX generation via streamGenerateLatex and enriches opaque Load failed errors', async () => {
+    const encoder = new TextEncoder();
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(encoder.encode(': keepalive\n\n'));
+        controller.enqueue(
+          encoder.encode(
+            'event: latex\ndata: {"document_type":"resume","language":"fr","latex_code":"\\\\documentclass{article}"}\n\n',
+          ),
+        );
+        controller.enqueue(
+          encoder.encode('event: done\ndata: {"success":true}\n\n'),
+        );
+        controller.close();
+      },
+    });
+
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockResolvedValue(
+        new Response(stream, {
+          status: 200,
+          headers: { 'Content-Type': 'text/event-stream' },
+        }),
+      ),
+    );
+
+    const client = new StudioApiClient('http://127.0.0.1:8000');
+    const received: StreamEvent[] = [];
+    await client.streamGenerateLatex(
+      {
+        blueprint: '[TARGET MATCH] Data Science',
+        document_type: 'resume',
+        language: 'fr',
+        strategy: 'targeted_resume',
+        role: 'Stage - Data Scientist H/F',
+        company: 'BNP Paribas',
+        country: 'France',
+        cultural_standard: 'continental',
+        compile_pdf: true,
+      },
+      (evt) => received.push(evt),
+    );
+
+    expect(received).toEqual([
+      {
+        event: 'latex',
+        data: {
+          document_type: 'resume',
+          language: 'fr',
+          latex_code: '\\documentclass{article}',
+        },
+      },
+      {
+        event: 'done',
+        data: { success: true },
+      },
+    ]);
+
+    // Opaque WebKitGTK 'Load failed' TypeError gets enriched with endpoint and hint
+    vi.stubGlobal(
+      'fetch',
+      vi.fn<typeof fetch>().mockRejectedValue(new TypeError('Load failed')),
+    );
+    await expect(
+      client.generateLatex({
+        blueprint: 'Test',
+        document_type: 'resume',
+        language: 'fr',
+        strategy: 'targeted_resume',
+        role: 'Role',
+        company: 'BNP Paribas',
+        country: 'France',
+        compile_pdf: true,
+      }),
+    ).rejects.toThrow(/POST \/api\/pipeline\/latex.*Load failed/i);
 
     vi.unstubAllGlobals();
   });

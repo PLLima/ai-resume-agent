@@ -174,6 +174,7 @@ class GenerateLatexRequest(BaseModel):
     company: str = "unknown-company"
     country: str = "unknown-country"
     profile_photo: ProfilePhotoType | None = None
+    cultural_standard: CulturalStandardType | None = None
     compile_pdf: bool = True
     provider: LLMProviderType | None = None
 
@@ -190,6 +191,7 @@ class FixLatexRequest(BaseModel):
     company: str = "unknown-company"
     country: str = "unknown-country"
     profile_photo: ProfilePhotoType | None = None
+    cultural_standard: CulturalStandardType | None = None
     page_count: int | None = None
     compile_pdf: bool = True
     provider: LLMProviderType | None = None

@@ -803,33 +803,59 @@ export function App({ api = studioApi }: AppProps) {
       return;
     }
     const targetSlot = activeSlot;
+    const slotResolution = currentDoc.strategyResolution ?? strategyResolution;
+    const slotLabel = getSlotDisplayLabel(targetSlot);
     const controller = startOperation();
-    setStatusMessage(
-      `Running Stage 2 (Coder) for ${getSlotDisplayLabel(targetSlot)}...`,
-    );
-    setActiveTab('latex');
+    setStatusMessage(`Running Stage 2 (Coder) for ${slotLabel}...`);
     try {
-      const res = await api.generateLatex(
+      let hadError = false;
+      await api.streamGenerateLatex(
         {
           blueprint: currentDoc.blueprint,
           document_type: getSlotDocumentType(targetSlot),
           language: getSlotLanguage(targetSlot, resolvedAppLanguage),
-          strategy: effectiveStrategy,
+          strategy: slotResolution?.strategy ?? effectiveStrategy,
           role: effectiveRole,
           company: effectiveCompany,
           country: effectiveCountry,
+          cultural_standard: slotResolution?.cultural_standard ?? null,
           compile_pdf: true,
           provider,
         },
+        (evt) => {
+          if (evt.event === 'status') {
+            setStatusMessage(evt.data.message);
+          } else if (evt.event === 'latex') {
+            updateDoc(targetSlot, (prev) => ({
+              ...prev,
+              latexCode: evt.data.latex_code,
+              saveResult: null,
+            }));
+            setActiveTab('latex');
+          } else if (evt.event === 'compiled') {
+            applyCompileOutcome(targetSlot, evt.data);
+            updateDoc(targetSlot, (prev) => ({
+              ...prev,
+              status: evt.data.success ? 'ready' : 'error',
+            }));
+            setActiveTab('latex');
+          } else if (evt.event === 'done') {
+            setStatusMessage(
+              evt.data.success
+                ? `${slotLabel} LaTeX compiled.`
+                : `${slotLabel} compiled with LaTeX errors.`,
+            );
+          } else if (evt.event === 'error') {
+            hadError = true;
+            setErrorBanner(evt.data.message);
+            void loadHealth();
+          }
+        },
         controller.signal,
       );
-      updateDoc(targetSlot, (prev) => ({
-        ...prev,
-        latexCode: res.latex_code,
-        saveResult: null,
-      }));
-      applyCompileOutcome(targetSlot, res.compile_result);
-      setStatusMessage(`${getSlotDisplayLabel(targetSlot)} LaTeX compiled.`);
+      if (!hadError) {
+        setActiveTab('latex');
+      }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
         setErrorBanner(
@@ -892,16 +918,18 @@ export function App({ api = studioApi }: AppProps) {
       `Repairing ${getSlotDisplayLabel(targetSlot)} LaTeX with Coder...`,
     );
     try {
+      const slotResolution = currentDoc.strategyResolution ?? strategyResolution;
       const res = await api.fixLatex(
         {
           latex_code: currentDoc.latexCode,
           error_feedback: currentDoc.fixFeedback,
           document_type: getSlotDocumentType(targetSlot),
           language: getSlotLanguage(targetSlot, resolvedAppLanguage),
-          strategy: effectiveStrategy,
+          strategy: slotResolution?.strategy ?? effectiveStrategy,
           role: effectiveRole,
           company: effectiveCompany,
           country: effectiveCountry,
+          cultural_standard: slotResolution?.cultural_standard ?? null,
           page_count: currentDoc.compileResult?.page_count ?? null,
           compile_pdf: true,
           provider,

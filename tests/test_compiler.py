@@ -18,6 +18,7 @@ from src.utils.pdf_compiler import (
     get_pdf_page_count,
     is_single_page_strategy,
     parse_pdflatex_diagnostics,
+    slugify_filename_segment,
     strip_latex_metadata,
 )
 from src.utils.skill_sorter import (
@@ -434,6 +435,36 @@ class TestPDFMetadataSanitization(unittest.TestCase):
             self.assertEqual(result.pdf_path, "")
             self.assertEqual(len(result.diagnostics), 1)
             self.assertIn("pdflatex not found", result.diagnostics[0].message)
+
+    def test_slugify_filename_segment_handles_slashes_spaces_and_accents(self):
+        """
+        Regression test: French job titles with slashes (e.g. 'Stage - Data Scientist H/F')
+        must slugify into flat ASCII segments so compile_detailed never raises FileNotFoundError.
+        """
+        self.assertEqual(
+            slugify_filename_segment("Stage - Data Scientist H/F", "role"),
+            "stage-data-scientist-h-f",
+        )
+        self.assertEqual(
+            slugify_filename_segment("États-Unis / Île-de-France", "country"),
+            "etats-unis-ile-de-france",
+        )
+        self.assertEqual(slugify_filename_segment("///", "fallback"), "fallback")
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            compiler = PDFCompiler(output_dir=tmp_dir)
+            result = compiler.compile_detailed(
+                r"\documentclass{article}\begin{document}BNP Paribas\end{document}",
+                document_type="resume",
+                language="fr",
+                role="Stage - Data Scientist H/F",
+                company="BNP Paribas",
+                country="France",
+                strategy="targeted_resume",
+            )
+            self.assertTrue(result.success)
+            self.assertIn("stage-data-scientist-h-f_bnp-paribas_france_fr_resume", result.pdf_path)
+            self.assertNotIn("H/F", result.pdf_path)
 
 
 class TestSkillAndLanguageSorting(unittest.TestCase):

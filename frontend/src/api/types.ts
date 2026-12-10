@@ -140,6 +140,7 @@ export interface GenerateLatexRequest {
   company: string;
   country: string;
   profile_photo?: ProfilePhotoType | null;
+  cultural_standard?: CulturalStandard | null;
   compile_pdf: boolean;
   provider?: LLMProvider;
 }
@@ -154,6 +155,7 @@ export interface FixLatexRequest {
   company: string;
   country: string;
   profile_photo?: ProfilePhotoType | null;
+  cultural_standard?: CulturalStandard | null;
   page_count: number | null;
   compile_pdf: boolean;
   provider?: LLMProvider;

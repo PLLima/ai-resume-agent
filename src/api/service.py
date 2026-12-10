@@ -22,9 +22,11 @@ from src.api.pipeline_helpers import (
     format_sse_event,
     load_historical_corpus,
     resolve_photo_for_document,
+    resolve_photo_for_standard,
     resolve_role,
     resolve_target_documents,
     resolve_target_languages,
+    stream_with_keepalive,
     to_strategy_schema,
 )
 from src.api.schemas import (
@@ -433,11 +435,14 @@ class DocumentStudioService:
         active_provider = Config.resolve_provider(req.provider)
         shield = self._build_pii_shield(active_provider)
         coder = self._create_coder(active_provider)
+        resolved_photo = resolve_photo_for_standard(
+            req.document_type, req.cultural_standard, req.profile_photo
+        )
         raw_latex = coder.generate_latex(
             filtered_content=shield.mask_text(req.blueprint),
             document_type=req.document_type,
             strategy=req.strategy,
-            profile_photo_filename=req.profile_photo,
+            profile_photo_filename=resolved_photo,
             target_language=req.language,
             keep_alive=0,
         )
@@ -466,17 +471,108 @@ class DocumentStudioService:
             compile_result=compile_response,
         )
 
+    def _iter_stage2_latex_events(
+        self, req: GenerateLatexRequest
+    ) -> Iterator[str]:
+        doc_label = "Resume" if req.document_type == "resume" else "Cover Letter"
+        lang_tag = req.language.upper()
+        try:
+            yield format_sse_event(
+                "status",
+                {
+                    "stage": "coder",
+                    "document_type": req.document_type,
+                    "language": req.language,
+                    "message": f"Generating LaTeX for {doc_label} ({lang_tag})...",
+                },
+            )
+            active_provider = Config.resolve_provider(req.provider)
+            shield = self._build_pii_shield(active_provider)
+            coder = self._create_coder(active_provider)
+            resolved_photo = resolve_photo_for_standard(
+                req.document_type, req.cultural_standard, req.profile_photo
+            )
+            raw_latex = coder.generate_latex(
+                filtered_content=shield.mask_text(req.blueprint),
+                document_type=req.document_type,
+                strategy=req.strategy,
+                profile_photo_filename=resolved_photo,
+                target_language=req.language,
+                keep_alive=0,
+            )
+            restored_latex = shield.restore_text(raw_latex)
+            cleaned_latex = self._compiler.strip_latex_metadata(
+                self._compiler.clean_latex_code(restored_latex)
+            )
+            yield format_sse_event(
+                "latex",
+                {
+                    "document_type": req.document_type,
+                    "language": req.language,
+                    "latex_code": cleaned_latex,
+                },
+            )
+
+            all_succeeded = True
+            if req.compile_pdf:
+                yield format_sse_event(
+                    "status",
+                    {
+                        "stage": "compiler",
+                        "document_type": req.document_type,
+                        "language": req.language,
+                        "message": f"Compiling {doc_label} ({lang_tag}) PDF with pdflatex...",
+                    },
+                )
+                compile_response = self.compile_latex(
+                    CompileLatexRequest(
+                        latex_code=cleaned_latex,
+                        document_type=req.document_type,
+                        language=req.language,
+                        strategy=req.strategy,
+                        role=req.role,
+                        company=req.company,
+                        country=req.country,
+                    )
+                )
+                all_succeeded = compile_response.success
+                compiled_payload = compile_response.model_dump()
+                compiled_payload["document_type"] = req.document_type
+                compiled_payload["language"] = req.language
+                yield format_sse_event("compiled", compiled_payload)
+
+            yield format_sse_event(
+                "done",
+                {
+                    "success": all_succeeded,
+                    "document_types": [req.document_type],
+                    "languages": [req.language],
+                },
+            )
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.exception("Stage 2 LaTeX stream failed")
+            yield format_sse_event(
+                "error", {"message": f"{type(exc).__name__}: {exc}"}
+            )
+
+    def stream_stage2_latex(self, req: GenerateLatexRequest) -> Iterator[str]:
+        """Stream Stage 2 Coder + pdflatex progress with SSE keepalive heartbeats."""
+        return stream_with_keepalive(self._iter_stage2_latex_events(req))
+
     def fix_latex(self, req: FixLatexRequest) -> LatexGenerationResponse:
         """Ask the Coder to repair LaTeX errors or page overflow and recompile."""
         active_provider = Config.resolve_provider(req.provider)
         shield = self._build_pii_shield(active_provider)
         coder = self._create_coder(active_provider)
+        resolved_photo = resolve_photo_for_standard(
+            req.document_type, req.cultural_standard, req.profile_photo
+        )
         repaired_raw = coder.fix_latex(
             broken_latex=shield.mask_text(req.latex_code),
             error_feedback=shield.mask_text(req.error_feedback),
             document_type=req.document_type,
             strategy=req.strategy,
-            profile_photo_filename=req.profile_photo,
+            profile_photo_filename=resolved_photo,
             target_language=req.language,
             page_count=req.page_count,
             keep_alive=0,
@@ -642,11 +738,7 @@ class DocumentStudioService:
         compiled_payload["language"] = active_language
         yield format_sse_event("compiled", compiled_payload)
 
-    def stream_full_pipeline(self, req: GenerateRequest) -> Iterator[str]:
-        """
-        Execute strategy research + Stage 1 -> Stage 2 -> pdflatex compilation for
-        resume, cover_letter, or both simultaneously while yielding SSE frames.
-        """
+    def _iter_full_pipeline_events(self, req: GenerateRequest) -> Iterator[str]:
         try:
             active_provider = Config.resolve_provider(req.provider)
             yield format_sse_event(
@@ -766,8 +858,19 @@ class DocumentStudioService:
                     "languages": target_languages,
                 },
             )
-        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
-            yield format_sse_event("error", {"message": str(exc)})
+        except Exception as exc:  # pylint: disable=broad-exception-caught
+            logger.exception("Full pipeline stream failed")
+            yield format_sse_event(
+                "error", {"message": f"{type(exc).__name__}: {exc}"}
+            )
+
+    def stream_full_pipeline(self, req: GenerateRequest) -> Iterator[str]:
+        """
+        Execute strategy research + Stage 1 -> Stage 2 -> pdflatex compilation for
+        resume, cover_letter, or both simultaneously while yielding SSE frames
+        with keepalive heartbeats.
+        """
+        return stream_with_keepalive(self._iter_full_pipeline_events(req))
 
     def save_document(self, req: SaveDocumentRequest) -> SaveDocumentResponse:
         """Upload compiled PDF to Cloudinary (when configured) and persist to MongoDB."""

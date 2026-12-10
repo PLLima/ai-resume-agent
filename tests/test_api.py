@@ -6,13 +6,16 @@ import base64
 import json
 import shutil
 import tempfile
+import time
 import unittest
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
+from src.api.pipeline_helpers import stream_with_keepalive
 from src.api.service import DocumentStudioService
 from src.config import Config
 from src.utils.cloudinary_client import CloudinaryUploadResult
@@ -658,6 +661,80 @@ class TestDocumentStudioAPI(unittest.TestCase):
         self.assertIn(EMAIL_PLACEHOLDER, fix_kwargs["error_feedback"])
         self.assertIn("+33 6 00 00 00 00", fix_resp.json()["latex_code"])
         self.assertNotIn(PHONE_PLACEHOLDER, fix_resp.json()["latex_code"])
+
+    def test_stream_stage2_latex_endpoint_handles_slash_titles_and_keepalive(
+        self,
+    ) -> None:
+        """
+        Verify POST /api/pipeline/latex/stream streams status/latex/compiled/done,
+        safely compiles roles containing slashes ('H/F'), respects cultural_standard,
+        and emits SSE keepalive comments on slow generation.
+        """
+        resp = self.client.post(
+            "/api/pipeline/latex/stream",
+            json={
+                "blueprint": "[TARGET MATCH] Data Science Internship",
+                "document_type": "resume",
+                "language": "fr",
+                "strategy": "targeted_resume",
+                "role": "Stage - Data Scientist H/F",
+                "company": "BNP Paribas",
+                "country": "France",
+                "cultural_standard": "anglo_saxon",
+                "compile_pdf": True,
+                "provider": "ollama",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        events = _parse_sse_events(resp.text)
+        self.assertEqual(
+            [name for name, _ in events],
+            ["status", "latex", "status", "compiled", "done"],
+        )
+        compiled = dict(events)["compiled"]
+        self.assertTrue(compiled["success"])
+        self.assertIn("stage-data-scientist-h-f_bnp-paribas_france_fr_resume", compiled["pdf_path"])
+        self.assertIn(
+            "NONE",
+            str(self.mock_coder.generate_latex.call_args.kwargs["profile_photo_filename"]),
+        )
+
+        # Verify keepalive comment frames are emitted while an LLM generator pauses
+        def _slow_source() -> Iterator[str]:
+            time.sleep(0.05)
+            yield 'event: done\ndata: {"success": true}\n\n'
+
+        chunks = list(stream_with_keepalive(_slow_source(), heartbeat_seconds=0.015))
+        self.assertIn(": keepalive\n\n", chunks)
+        self.assertEqual(chunks[-1], 'event: done\ndata: {"success": true}\n\n')
+
+    def test_unhandled_server_error_preserves_cors_and_diagnostic_detail(self) -> None:
+        """
+        Verify unhandled 500 errors return JSON detail with CORS headers
+        instead of opaque WebKitGTK Load failed errors.
+        """
+        self.mock_coder.generate_latex.side_effect = RuntimeError("Upstream quota hit")
+        error_client = TestClient(
+            create_app(self.service), raise_server_exceptions=False
+        )
+        with self.assertLogs("src.api.app", level="ERROR"):
+            resp = error_client.post(
+                "/api/pipeline/latex",
+                headers={"Origin": "http://localhost:5173"},
+                json={
+                    "blueprint": "Test blueprint",
+                    "document_type": "resume",
+                    "language": "en",
+                    "strategy": "targeted_resume",
+                    "compile_pdf": True,
+                },
+            )
+        self.assertEqual(resp.status_code, 500)
+        self.assertEqual(
+            resp.headers.get("access-control-allow-origin"),
+            "http://localhost:5173",
+        )
+        self.assertIn("RuntimeError: Upstream quota hit", resp.json()["detail"])
 
 
 if __name__ == "__main__":

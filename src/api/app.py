@@ -2,10 +2,12 @@
 FastAPI application factory exposing the Document Studio REST and SSE endpoints.
 """
 
+import logging
+
 import uvicorn
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
+from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 
 from src.api.schemas import (
     BlueprintResponse,
@@ -28,6 +30,8 @@ from src.api.service import (
     DocumentStudioService,
     ProfessionalNotFoundError,
 )
+
+logger = logging.getLogger(__name__)
 
 LOCAL_ALLOWED_ORIGINS: list[str] = [
     "http://localhost:5173",
@@ -61,6 +65,23 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
         allow_headers=["*"],
     )
 
+    @api.exception_handler(Exception)
+    async def unhandled_exception_handler(
+        request: Request, exc: Exception
+    ) -> JSONResponse:
+        logger.exception("Unhandled API error on %s %s", request.method, request.url.path)
+        headers: dict[str, str] = {}
+        origin = request.headers.get("origin")
+        if origin and origin in LOCAL_ALLOWED_ORIGINS:
+            headers["Access-Control-Allow-Origin"] = origin
+            headers["Access-Control-Allow-Credentials"] = "true"
+            headers["Vary"] = "Origin"
+        return JSONResponse(
+            status_code=500,
+            content={"detail": f"{type(exc).__name__}: {exc}"},
+            headers=headers,
+        )
+
     @api.get("/api/health", response_model=HealthResponse)
     def health_check(probe: bool = False) -> HealthResponse:
         return studio.get_health(live_probe=probe)
@@ -91,6 +112,17 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
             return studio.run_stage2_latex(req)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @api.post("/api/pipeline/latex/stream")
+    def stream_latex(req: GenerateLatexRequest) -> StreamingResponse:
+        return StreamingResponse(
+            studio.stream_stage2_latex(req),
+            media_type="text/event-stream",
+            headers={
+                "Cache-Control": "no-cache",
+                "X-Accel-Buffering": "no",
+            },
+        )
 
     @api.post("/api/pipeline/stream")
     def stream_pipeline(req: GenerateRequest) -> StreamingResponse:

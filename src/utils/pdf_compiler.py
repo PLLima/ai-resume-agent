@@ -9,6 +9,7 @@ import datetime
 import os
 import re
 import subprocess
+import unicodedata
 from dataclasses import dataclass
 
 from src.agents.base import strip_thinking_blocks
@@ -33,6 +34,25 @@ _LINE_REF_RE = re.compile(r"^l\.(\d+)\b")
 _FILE_LINE_ERROR_RE = re.compile(r"^[^:\s][^:]*:(\d+):\s*(.+)$")
 _PDFINFO_PAGES_RE = re.compile(r"^Pages:\s*(\d+)\s*$", re.MULTILINE)
 _PDF_PAGE_OBJ_RE = re.compile(rb"/Type\s*/Page(?!s)\b")
+_NON_SLUG_CHARS_RE = re.compile(r"[^a-z0-9]+")
+
+
+def slugify_filename_segment(
+    value: str, fallback: str = "item", *, max_length: int = 64
+) -> str:
+    """
+    Convert arbitrary user-supplied metadata (e.g. 'Stage - Data Scientist H/F',
+    'BNP Paribas', 'États-Unis') into an ASCII lowercase hyphenated slug safe for
+    all OS filesystems, `pdflatex`, and `def-cloudinary-structure.md` filenames.
+    """
+    normalized = unicodedata.normalize("NFKD", value or "")
+    ascii_only = "".join(
+        ch for ch in normalized if not unicodedata.combining(ch)
+    ).lower()
+    slug = _NON_SLUG_CHARS_RE.sub("-", ascii_only).strip("-")
+    if max_length > 0 and len(slug) > max_length:
+        slug = slug[:max_length].rstrip("-")
+    return slug or fallback
 
 
 @dataclass(frozen=True)
@@ -233,14 +253,20 @@ class PDFCompiler:
         folder_type = "resumes" if document_type == "resume" else "cover-letters"
         file_doc_type = "resume" if document_type == "resume" else "cover-letter"
 
-        project_dir = os.path.join(self.output_dir, folder_type, language)
+        safe_lang = slugify_filename_segment(language, "en", max_length=16)
+        safe_role = slugify_filename_segment(role, "role")
+        safe_company = slugify_filename_segment(company, "company")
+        safe_country = slugify_filename_segment(country, "country")
+
+        project_dir = os.path.join(self.output_dir, folder_type, safe_lang)
         os.makedirs(project_dir, exist_ok=True)
 
         timestamp = datetime.datetime.now(datetime.timezone.utc).strftime(
             "%Y-%m-%d_%H-%M-%S"
         )
         filename_base = (
-            f"{timestamp}_{role}_{company}_{country}_{language}_{file_doc_type}"
+            f"{timestamp}_{safe_role}_{safe_company}_{safe_country}_"
+            f"{safe_lang}_{file_doc_type}"
         )
 
         tex_filepath = os.path.join(project_dir, f"{filename_base}.tex")

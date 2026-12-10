@@ -6,12 +6,16 @@ from __future__ import annotations
 
 import json
 import logging
+import queue
+import threading
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from typing import Any
 
 from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
 from src.api.schemas import (
+    CulturalStandardType,
     DocumentType,
     GenerateRequest,
     StrategyResolutionSchema,
@@ -41,6 +45,61 @@ def format_sse_event(event: str, data: dict[str, Any]) -> str:
     """Serialize a named Server-Sent Event frame with JSON payload."""
     payload = json.dumps(data, ensure_ascii=False)
     return f"event: {event}\ndata: {payload}\n\n"
+
+
+def stream_with_keepalive(
+    source: Iterator[str],
+    *,
+    heartbeat_seconds: float = 12.0,
+) -> Iterator[str]:
+    """
+    Pump an SSE string iterator in a background thread and emit standard SSE
+    comment heartbeats (`: keepalive\\n\\n`) whenever generation stays silent
+    longer than `heartbeat_seconds`, preventing WebKitGTK/libsoup idle timeouts.
+    """
+    sentinel = object()
+    event_queue: queue.Queue[object] = queue.Queue()
+
+    def _producer() -> None:
+        try:
+            for chunk in source:
+                event_queue.put(chunk)
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            event_queue.put(
+                format_sse_event(
+                    "error", {"message": f"{type(exc).__name__}: {exc}"}
+                )
+            )
+        finally:
+            event_queue.put(sentinel)
+
+    worker = threading.Thread(target=_producer, daemon=True)
+    worker.start()
+
+    while True:
+        try:
+            item = event_queue.get(timeout=heartbeat_seconds)
+        except queue.Empty:
+            yield ": keepalive\n\n"
+            continue
+        if item is sentinel:
+            break
+        yield str(item)
+
+
+def resolve_photo_for_standard(
+    doc_type: DocumentType,
+    cultural_standard: CulturalStandardType | None,
+    requested_photo: str | None,
+) -> str | None:
+    """Resolve profile photo filename from explicit cultural standard (None for cover letters)."""
+    if doc_type == "cover_letter":
+        return None
+    if requested_photo is not None:
+        return requested_photo
+    if cultural_standard == "anglo_saxon":
+        return "NONE (Anglo-Saxon standard excludes profile photo)"
+    return None
 
 
 def resolve_role(role: str | None, strategy: str) -> str:
