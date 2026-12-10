@@ -45,6 +45,12 @@ The **Tauri 2 + React/TypeScript + FastAPI + MongoDB + Cloudinary** architecture
   - Persist `rawLatexCode`, `latexPromptContext`, `contentRefs`, and Cloudinary `pdfUrl` to MongoDB (`resumes` / `coverLetters`).
 - **Cross-Platform Packaging:** Wrap the React + Vite frontend and FastAPI sidecar inside **Tauri 2** for Linux, macOS, and Windows.
 
+#### Backlog (Pre-Generation Interactive Clarification)
+- **Gap-Detection & Candidate Clarification Prompting:** Before or during Stage 1 (Reasoner), detect required or high-impact details that cannot be reliably inferred from the job description, company research, or the MongoDB `professionals` database alone, and ask the candidate targeted follow-up questions in the UI (skippable when not applicable). Examples include:
+  - **Availability & Logistics:** Preferred start date, internship/contract duration (when applicable or left open in the posting), and location/relocation or work-authorization edge cases.
+  - **Subjective Fit & Motivation:** Role- or company-specific motivation (especially for Cover Letters or Networking Handouts when the candidate's database has no prior tie to the employer's domain), preferred emphasis/angle when multiple candidate tracks fit equally well, and optional salary/compensation expectations if requested.
+  - **Context Injection:** Feed the candidate's answers directly into the Stage 1 Reasoner blueprint and Stage 2 Cover Letter / Summary generation without persisting one-off job preferences into the permanent `professionals` profile (storing them only per application record in Phase 3's `applications` collection).
+
 ---
 
 ### Phase 2 — Medium-Term: Career Knowledge Base CMS, Multimodal Intake & Profile Sync
