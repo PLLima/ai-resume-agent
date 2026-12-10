@@ -28,6 +28,7 @@ import type {
   StrategyType,
   StreamEvent,
 } from './api/types';
+import { BlueprintViewer } from './components/BlueprintViewer';
 import { DiagnosticsDrawer } from './components/DiagnosticsDrawer';
 import { JobConfigSidebar } from './components/JobConfigSidebar';
 import {
@@ -1410,18 +1411,15 @@ export function App({ api = studioApi }: AppProps) {
                 )}
               </div>
 
-              <textarea
-                aria-label="Reasoner blueprint editor"
-                readOnly={isBusy}
+              <BlueprintViewer
                 value={currentDoc.blueprint}
-                onChange={(e) =>
+                readOnly={isBusy}
+                onChange={(nextValue) =>
                   updateDoc(activeSlot, (prev) => ({
                     ...prev,
-                    blueprint: e.target.value,
+                    blueprint: nextValue,
                   }))
                 }
-                placeholder="Run Stage 1 or the full streaming pipeline to generate the Reasoner's tagged blueprint..."
-                className="min-h-[200px] flex-1 cursor-text resize-none rounded-xl border border-border-subtle bg-surface-panel p-3 font-mono text-xs leading-relaxed text-text-primary placeholder:text-text-muted focus:border-accent focus:outline-none sm:p-4"
               />
             </div>
           ) : (

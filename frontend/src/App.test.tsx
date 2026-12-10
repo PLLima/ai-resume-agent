@@ -762,4 +762,49 @@ describe('App Studio Workspace', () => {
     });
     expect(screen.queryByRole('tab', { name: /^FR/i })).not.toBeInTheDocument();
   });
+
+  it('renders Stage 1 Markdown blueprints with hoverable rationale tooltips and Edit Raw toggle', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+    vi.spyOn(api, 'generateBlueprint').mockResolvedValue({
+      professional_id: 'prof-1',
+      blueprint: [
+        '### 1. Education',
+        '',
+        '1. **Master of Engineering** — **[TARGET MATCH]** [Why?](#why "Ongoing Grande Ecole degree matches role scope.")',
+        '   - **Location:** `France`',
+      ].join('\n'),
+      resolved_role: 'generalist-software-engineer',
+      job_description_used: '',
+      language: 'en',
+      strategy: 'generalist_online_resume',
+      document_type: 'resume',
+    });
+
+    render(<App api={api} />);
+    await user.click(screen.getByRole('button', { name: /Baseline CVs/i }));
+    // Deselect FR and PT-BR so only EN drafts
+    await user.click(screen.getByRole('button', { name: /^FR$/i }));
+    await user.click(screen.getByRole('button', { name: /^PT-BR$/i }));
+    await user.click(
+      screen.getByRole('button', { name: /Stage 1 Only: Draft Blueprint/i }),
+    );
+
+    const preview = await screen.findByTestId('blueprint-markdown-preview');
+    expect(preview).toHaveTextContent(/Master of Engineering/i);
+    expect(preview).toHaveTextContent(/TARGET MATCH/i);
+
+    const whyBtn = screen.getByRole('button', { name: /Model rationale:/i });
+    await user.hover(whyBtn);
+    expect(screen.getByTestId('blueprint-rationale-tooltip')).toHaveTextContent(
+      /Ongoing Grande Ecole degree matches role scope/i,
+    );
+
+    // Switch to Edit Raw to confirm raw Markdown remains editable
+    await user.click(screen.getByRole('button', { name: /Edit Raw/i }));
+    const rawEditor = screen.getByLabelText(
+      /Reasoner blueprint editor/i,
+    ) as HTMLTextAreaElement;
+    expect(rawEditor.value).toContain('### 1. Education');
+  });
 });
