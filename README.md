@@ -47,6 +47,7 @@ The architecture supports five distinct document strategies:
 - Model downloaded: `qwen3.5:9b` (`ollama pull qwen3.5:9b`).
 - Python 3.10+
 - Node.js 20+ (for the Studio frontend).
+- Rust toolchain (`rustup` / `cargo`) + OS WebView libraries (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf` on Linux) for the native Tauri 2 desktop app.
 - MongoDB instance running (local or cloud).
 - `pdflatex` installed (e.g., TeX Live or MacTeX).
 
@@ -93,7 +94,17 @@ python src/main.py resume en --strategy generalist_online_resume --profile-photo
 python src/main.py cover_letter fr --role data-scientist --company google --country france
 ```
 
-### Run the Visual Studio (FastAPI + React/TypeScript Frontend)
+### Run as a Native Desktop App (Tauri 2 — Linux / macOS / Windows)
+The Tauri 2 shell (`src-tauri/`) automatically starts your local Python FastAPI server (`127.0.0.1:8000`) on launch and terminates it cleanly on exit (or reuses it if already running):
+```bash
+# Development desktop window (launches Vite + FastAPI automatically)
+npm --prefix frontend run tauri:dev
+
+# Build native installers (.AppImage/.deb on Linux, .dmg on macOS, .msi/.exe on Windows)
+npm --prefix frontend run tauri:build
+```
+
+### Run the Visual Studio in a Browser (FastAPI + Vite Dev)
 Open two terminals:
 ```bash
 # Terminal 1 — Local FastAPI backend (Swagger docs at http://127.0.0.1:8000/docs)
@@ -116,6 +127,10 @@ npm --prefix frontend run test
 npm --prefix frontend run typecheck
 npm --prefix frontend run lint
 npm --prefix frontend run build
+
+# Tauri 2 Rust tests and strict Clippy
+cargo test --manifest-path src-tauri/Cargo.toml
+cargo clippy --manifest-path src-tauri/Cargo.toml --all-targets -- -D warnings
 ```
 
 ## 🗺️ Roadmap

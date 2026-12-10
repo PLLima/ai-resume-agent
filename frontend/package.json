@@ -9,7 +9,10 @@
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "tauri": "tauri",
+    "tauri:dev": "tauri dev -c ../src-tauri/tauri.conf.json",
+    "tauri:build": "tauri build -c ../src-tauri/tauri.conf.json"
   },
   "dependencies": {
     "@codemirror/commands": "^6.11.2",
@@ -27,6 +30,7 @@
   "devDependencies": {
     "@eslint/js": "^9.27.0",
     "@tailwindcss/vite": "^4.1.7",
+    "@tauri-apps/cli": "^2.13.0",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.3.0",
     "@testing-library/user-event": "^14.6.1",
