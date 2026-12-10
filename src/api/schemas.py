@@ -196,3 +196,18 @@ class SaveDocumentResponse(BaseModel):
     pdf_url: str
     uploaded_to_cloudinary: bool
     portfolio_deploy_triggered: bool = False
+
+
+class ExtractJdImageRequest(BaseModel):
+    """Base64-encoded PNG/JPEG/WebP job posting screenshots for local vision OCR."""
+
+    images: list[str] = Field(..., min_length=1, max_length=5)
+
+
+class ExtractJdImageResponse(BaseModel):
+    """Transcribed job description and optional detected posting fields."""
+
+    job_description: str
+    role: str = ""
+    company: str = ""
+    country: str = ""

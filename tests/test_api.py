@@ -2,6 +2,7 @@
 Automated integration tests for the FastAPI Document Studio REST and SSE endpoints.
 """
 
+import base64
 import json
 import shutil
 import tempfile
@@ -19,6 +20,10 @@ from src.utils.company_research import (
     CompanyProfile,
     StrategyResolution,
     normalize_explicit_language,
+)
+from src.utils.jd_image_extractor import (
+    ExtractedJobPosting,
+    JobDescriptionImageExtractor,
 )
 from src.utils.pdf_compiler import PDFCompiler
 
@@ -153,6 +158,20 @@ class TestDocumentStudioAPI(unittest.TestCase):
         mock_research = MagicMock()
         mock_research.resolve_strategy.side_effect = _resolve_mock
 
+        mock_extractor = MagicMock(spec=JobDescriptionImageExtractor)
+        mock_extractor.extract_from_base64_images.side_effect = (
+            lambda imgs: (
+                (_ for _ in ()).throw(ValueError("Unsupported image format"))
+                if imgs == ["bad"]
+                else ExtractedJobPosting(
+                    job_description="Transcribed posting from screenshot.",
+                    role="Systems Engineer",
+                    company="Mistral AI",
+                    country="France",
+                )
+            )
+        )
+
         self.service = DocumentStudioService(
             db_factory=lambda: self.mock_db,
             reasoner_factory=lambda: self.mock_reasoner,
@@ -161,6 +180,7 @@ class TestDocumentStudioAPI(unittest.TestCase):
             cloudinary_client=self.mock_cloudinary,
             github_deploy_client=self.mock_github_deploy,
             company_research_client=mock_research,
+            jd_image_extractor=mock_extractor,
         )
         self.client = TestClient(create_app(self.service))
 
@@ -453,6 +473,27 @@ class TestDocumentStudioAPI(unittest.TestCase):
             "Historical Approved Cover Letter Exemplar",
             coder_calls[1].kwargs["filtered_content"],
         )
+
+    def test_extract_jd_image_endpoint_transcribes_and_validates(self) -> None:
+        """Verify POST /api/jd/extract-image returns parsed fields and 400 on invalid input."""
+        png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n1234").decode("ascii")
+        ok_resp = self.client.post(
+            "/api/jd/extract-image",
+            json={"images": [f"data:image/png;base64,{png_b64}"]},
+        )
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(
+            ok_resp.json(),
+            {
+                "job_description": "Transcribed posting from screenshot.",
+                "role": "Systems Engineer",
+                "company": "Mistral AI",
+                "country": "France",
+            },
+        )
+
+        bad_resp = self.client.post("/api/jd/extract-image", json={"images": ["bad"]})
+        self.assertEqual(bad_resp.status_code, 400)
 
 
 if __name__ == "__main__":

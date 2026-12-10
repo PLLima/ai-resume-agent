@@ -20,6 +20,8 @@ from src.api.schemas import (
     CompileResponse,
     DiagnosticSchema,
     DocumentType,
+    ExtractJdImageRequest,
+    ExtractJdImageResponse,
     FixLatexRequest,
     GenerateLatexRequest,
     GenerateRequest,
@@ -46,6 +48,7 @@ from src.utils.document_corpus import (
     calibrate_resolution_with_corpus,
 )
 from src.utils.github_deploy import GitHubDeployClient
+from src.utils.jd_image_extractor import JobDescriptionImageExtractor
 from src.utils.pdf_compiler import CompileResult, PDFCompiler
 
 logger = logging.getLogger(__name__)
@@ -138,6 +141,7 @@ class _StudioIntegrations:
     cloudinary: CloudinaryClient
     github_deploy: GitHubDeployClient
     company_research: CompanyResearchClient
+    jd_image_extractor: JobDescriptionImageExtractor
 
 
 @dataclass(frozen=True)
@@ -208,6 +212,7 @@ class DocumentStudioService:
         cloudinary_client: CloudinaryClient | None = None,
         github_deploy_client: GitHubDeployClient | None = None,
         company_research_client: CompanyResearchClient | None = None,
+        jd_image_extractor: JobDescriptionImageExtractor | None = None,
     ):
         self._integrations = _StudioIntegrations(
             cloudinary=(
@@ -224,6 +229,11 @@ class DocumentStudioService:
                 company_research_client
                 if company_research_client is not None
                 else CompanyResearchClient()
+            ),
+            jd_image_extractor=(
+                jd_image_extractor
+                if jd_image_extractor is not None
+                else JobDescriptionImageExtractor()
             ),
         )
         self._db_factory = db_factory if db_factory is not None else self._default_db
@@ -292,6 +302,20 @@ class DocumentStudioService:
         if not pdf_path or not os.path.exists(pdf_path):
             raise ArtifactNotFoundError(f"Compiled PDF artifact not found: {artifact_id}")
         return pdf_path
+
+    def extract_jd_from_images(
+        self, req: ExtractJdImageRequest
+    ) -> ExtractJdImageResponse:
+        """Extract job posting text and metadata from screenshots via local vision model."""
+        extracted = self._integrations.jd_image_extractor.extract_from_base64_images(
+            req.images
+        )
+        return ExtractJdImageResponse(
+            job_description=extracted.job_description,
+            role=extracted.role,
+            company=extracted.company,
+            country=extracted.country,
+        )
 
     def resolve_strategy(
         self, req: ResolveStrategyRequest

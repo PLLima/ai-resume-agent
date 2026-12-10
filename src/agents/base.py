@@ -4,6 +4,7 @@ Base Agent Module.
 
 import re
 from abc import ABC, abstractmethod
+from collections.abc import Sequence
 from typing import Any
 
 import ollama
@@ -32,6 +33,7 @@ class BaseAgent(ABC):
         *,
         think: bool | None = None,
         keep_alive: float | str | None = 0,
+        images: Sequence[str | bytes] | None = None,
     ) -> str:
         """Generate response from the model."""
 
@@ -53,6 +55,7 @@ class OllamaAgent(BaseAgent):
         *,
         think: bool | None = None,
         keep_alive: float | str | None = 0,
+        images: Sequence[str | bytes] | None = None,
     ) -> str:
         """Generate response from the Ollama model."""
         try:
@@ -66,6 +69,8 @@ class OllamaAgent(BaseAgent):
             }
             if think is not None:
                 kwargs["think"] = think
+            if images:
+                kwargs["images"] = list(images)
 
             response = self.client.generate(**kwargs)
             return strip_thinking_blocks(str(response["response"]))

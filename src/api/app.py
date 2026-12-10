@@ -11,6 +11,8 @@ from src.api.schemas import (
     BlueprintResponse,
     CompileLatexRequest,
     CompileResponse,
+    ExtractJdImageRequest,
+    ExtractJdImageResponse,
     FixLatexRequest,
     GenerateLatexRequest,
     GenerateRequest,
@@ -66,6 +68,13 @@ def create_app(service: DocumentStudioService | None = None) -> FastAPI:
     @api.post("/api/strategy/resolve", response_model=StrategyResolutionSchema)
     def resolve_strategy(req: ResolveStrategyRequest) -> StrategyResolutionSchema:
         return studio.resolve_strategy(req)
+
+    @api.post("/api/jd/extract-image", response_model=ExtractJdImageResponse)
+    def extract_jd_image(req: ExtractJdImageRequest) -> ExtractJdImageResponse:
+        try:
+            return studio.extract_jd_from_images(req)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
 
     @api.post("/api/pipeline/blueprint", response_model=BlueprintResponse)
     def generate_blueprint(req: GenerateRequest) -> BlueprintResponse:
