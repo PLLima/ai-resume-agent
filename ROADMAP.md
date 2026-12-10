@@ -143,3 +143,24 @@ All new collections will be documented in `def-database-structure.md` before imp
 - `applications`: Application tracking records linking `professionalId`, `jobPostingId`, `resumeId`, `coverLetterId`, `status`, `appliedAt`, `companyResearchSummary`, `answeredQuestions[]`, and `notes`.
 - `users` / `sessions` (Phase 3–4): Account identity, encrypted credentials/OAuth links, roles, and multi-device session tokens managed exclusively by the hosted auth API.
 - `templateProfiles` / `userSettings` (Phase 4): Per-user LaTeX template presets, custom supported languages, privacy defaults, BYOK encrypted provider references, and optional external deploy hooks.
+
+---
+
+## 5. Known Hardware Bottleneck & LLM Architecture Migration Backlog (Priority)
+
+### Root Cause Observed (December 2026)
+Running `qwen3.5:9b` locally on a 14 GiB usable RAM CPU-only laptop (Ryzen 7 5700U, 2 GiB swap) alongside Tauri (WebKitGTK), Vite, FastAPI, an IDE, and browser tabs caused a full OS memory/swap thrash freeze (~20 minutes, requiring a hard power-off). Specifically:
+- Loading `qwen3.5:9b` (~6.4–7.5 GiB weights + `8192`-token KV cache) together with its 456M CLIP vision projector (`POST /api/jd/extract-image`) or holding weights pinned in RAM via `OLLAMA_KEEP_ALIVE="5m"` exhausts physical RAM + 2 GiB swap before the Linux OOM-killer can recover.
+- Unbounded Ollama CPU thread contention can also starve the desktop compositor during long reasoning/vision passes.
+
+### Planned Remediation Paths (To Implement Next)
+1. **Option A — Cloud Gemini API Provider (`LLM_PROVIDER=gemini` in `src/agents/base.py`):**
+   - Implement `GeminiAgent(BaseAgent)` using Google's official `google-genai` SDK (`gemini-2.5-flash` / `gemini-2.5-pro` for Reasoner, `gemini-2.5-flash` for Coder & Vision OCR).
+   - **Result:** ~0 MB local LLM RAM footprint, zero OS freezes, 3–8 second end-to-end generation, and far higher multilingual LaTeX reliability than a local 9B model.
+   - **Billing & Privacy Notes:** Consumer **Google AI Pro / Gemini Advanced** subscriptions (`gemini.google.com`) do **not** include Developer API quota; API usage goes through **Google AI Studio** (`aistudio.google.com`), which offers a free rate-limited tier (caveat: Google may use Free Tier prompts/responses to improve products, whereas Paid Tier / Vertex AI does not). Add deterministic PII tokenization (`[CANDIDATE_PHONE]`, `[CANDIDATE_EMAIL]`, exact address) in Python before remote calls and re-hydrate locally before `pdflatex` so sensitive personal fields never leave the machine.
+2. **Option B — Freeze-Proof 100% Local Profile (14 GiB RAM Safe):**
+   - Replace `qwen3.5:9b` with a 3B–4B local model (`qwen3.5:4b` or `qwen3:4b`, ~2.5–3.2 GiB RAM), lower `OLLAMA_NUM_CTX=4096`, set `OLLAMA_KEEP_ALIVE=0` by default (never pin weights after vision/stage calls), and cap CPU threads (`num_thread: 4`–`6` in Ollama options) so the OS desktop stays responsive.
+   - Replace multimodal Vision LLM screenshot transcription with lightweight local OCR (`tesseract` + `pytesseract`, ~50 MB RAM, < 0.5 s) so image imports never load a 9B CLIP projector.
+   - Recommend host-level `zram` + `earlyoom` / `systemd-oomd` to terminate runaway inference cleanly instead of locking the OS.
+3. **Option C — Hybrid Profile (Recommended Default):**
+   - Local `tesseract` (~50 MB) for instant offline screenshot/image OCR + PII-tokenized **Gemini API** (`LLM_PROVIDER=gemini`) for Stage 1 Reasoner and Stage 2 LaTeX Coder, keeping a lightweight 4B local Ollama profile available as an offline toggle.
