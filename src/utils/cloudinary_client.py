@@ -3,9 +3,11 @@ Cloudinary raw-document upload and cleanup client following def-cloudinary-struc
 """
 
 import hashlib
+import logging
 import os
 import re
 import time
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 from urllib.parse import unquote, urlparse
@@ -14,8 +16,53 @@ import httpx
 
 from src.config import Config
 
+logger = logging.getLogger(__name__)
+
 _VERSION_SEGMENT_RE = re.compile(r"(/(?:raw|image)/upload)/v\d+/")
 _ASSET_AFTER_UPLOAD_RE = re.compile(r"/(raw|image)/upload/(?:v\d+/)?(.+)$")
+
+
+@dataclass(frozen=True)
+class CloudinaryLatexAssetSpec:
+    """Mapping between a LaTeX filename and its Cloudinary profile asset."""
+
+    local_filename: str
+    cloudinary_name: str
+    asset_format: str
+    resource_type: str = "image"
+
+
+MANAGED_LATEX_ASSETS: dict[str, CloudinaryLatexAssetSpec] = {
+    "ProfilePhoto.jpg": CloudinaryLatexAssetSpec(
+        local_filename="ProfilePhoto.jpg",
+        cloudinary_name="profile-photo-default",
+        asset_format="jpg",
+        resource_type="image",
+    ),
+    "ProfilePhoto_light.jpg": CloudinaryLatexAssetSpec(
+        local_filename="ProfilePhoto_light.jpg",
+        cloudinary_name="profile-photo-default-light",
+        asset_format="jpg",
+        resource_type="image",
+    ),
+    "Signature.pdf": CloudinaryLatexAssetSpec(
+        local_filename="Signature.pdf",
+        cloudinary_name="signature",
+        asset_format="pdf",
+        resource_type="image",
+    ),
+}
+
+
+def _has_valid_asset_magic_bytes(data: bytes, asset_format: str) -> bool:
+    fmt = asset_format.lower()
+    if fmt in {"jpg", "jpeg"}:
+        return data.startswith(b"\xff\xd8\xff")
+    if fmt == "pdf":
+        return data.startswith(b"%PDF-")
+    if fmt == "png":
+        return data.startswith(b"\x89PNG\r\n\x1a\n")
+    return len(data) > 0
 
 
 @dataclass(frozen=True)
@@ -323,3 +370,120 @@ class CloudinaryClient:
         }
         payload = self._post(endpoint, data=form_data)
         return payload.get("result") == "ok"
+
+    def _get(
+        self,
+        url: str,
+        *,
+        params: dict[str, Any] | None = None,
+        auth: tuple[str, str] | None = None,
+    ) -> httpx.Response:
+        if self._http_client is not None:
+            return self._http_client.get(url, params=params, auth=auth)
+        with httpx.Client(timeout=self.timeout, follow_redirects=True) as client:
+            return client.get(url, params=params, auth=auth)
+
+    def _resolve_profile_asset_urls(
+        self, creds: CloudinaryCredentials
+    ) -> dict[str, str]:
+        """
+        Query Cloudinary's Dynamic Folder API (`portfolio/images/profile`) to obtain
+        authoritative delivery URLs indexed by normalized `display_name` and `public_id`.
+        """
+        folder = f"{self.root_folder.strip('/')}/images/profile"
+        endpoint = (
+            f"https://api.cloudinary.com/v1_1/{creds.cloud_name}"
+            "/resources/by_asset_folder"
+        )
+        resolved: dict[str, str] = {}
+        try:
+            response = self._get(
+                endpoint,
+                params={"asset_folder": folder, "max_results": 50},
+                auth=(creds.api_key, creds.api_secret),
+            )
+            if response.status_code != 200:
+                return resolved
+            payload = response.json()
+            resources = payload.get("resources") if isinstance(payload, dict) else None
+            if not isinstance(resources, list):
+                return resolved
+            for item in resources:
+                if not isinstance(item, dict):
+                    continue
+                secure_url = str(item.get("secure_url") or item.get("url") or "").strip()
+                if not secure_url:
+                    continue
+                for key_field in ("display_name", "public_id"):
+                    key_val = str(item.get(key_field) or "").strip().lower()
+                    if key_val:
+                        resolved[key_val] = secure_url
+                        resolved[os.path.basename(key_val)] = secure_url
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            logger.debug("Cloudinary profile folder lookup failed: %s", exc)
+        return resolved
+
+    def sync_latex_assets(
+        self,
+        target_dir: str,
+        *,
+        filenames: Sequence[str] | None = None,
+        force: bool = False,
+    ) -> dict[str, str]:
+        """
+        Ensure required LaTeX image/signature assets (`ProfilePhoto.jpg`,
+        `ProfilePhoto_light.jpg`, `Signature.pdf`) are cached locally from
+        Cloudinary's `portfolio/images/profile` folder.
+        """
+        creds = self._require_credentials()
+        os.makedirs(target_dir, exist_ok=True)
+
+        requested = (
+            list(filenames) if filenames is not None else list(MANAGED_LATEX_ASSETS)
+        )
+        synced: dict[str, str] = {}
+        missing_specs: list[CloudinaryLatexAssetSpec] = []
+
+        for name in requested:
+            spec = MANAGED_LATEX_ASSETS.get(name)
+            if spec is None:
+                continue
+            dest_path = os.path.join(target_dir, spec.local_filename)
+            if not force and os.path.exists(dest_path) and os.path.getsize(dest_path) > 0:
+                synced[spec.local_filename] = os.path.abspath(dest_path)
+            else:
+                missing_specs.append(spec)
+
+        if not missing_specs:
+            return synced
+
+        folder_urls = self._resolve_profile_asset_urls(creds)
+        for spec in missing_specs:
+            url = folder_urls.get(spec.cloudinary_name.lower()) or (
+                f"https://res.cloudinary.com/{creds.cloud_name}/"
+                f"{spec.resource_type}/upload/{spec.cloudinary_name}.{spec.asset_format}"
+            )
+            dest_path = os.path.join(target_dir, spec.local_filename)
+            tmp_path = f"{dest_path}.tmp"
+            try:
+                response = self._get(url)
+                response.raise_for_status()
+                raw_bytes = response.content
+                if not _has_valid_asset_magic_bytes(raw_bytes, spec.asset_format):
+                    raise ValueError(
+                        f"Downloaded bytes for '{spec.local_filename}' did not match "
+                        f"expected {spec.asset_format.upper()} signature."
+                    )
+                with open(tmp_path, "wb") as handle:
+                    handle.write(raw_bytes)
+                os.replace(tmp_path, dest_path)
+                synced[spec.local_filename] = os.path.abspath(dest_path)
+            except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+                if os.path.exists(tmp_path):
+                    os.remove(tmp_path)
+                logger.warning(
+                    "Failed to sync LaTeX asset '%s' from Cloudinary: %s",
+                    spec.local_filename,
+                    exc,
+                )
+        return synced

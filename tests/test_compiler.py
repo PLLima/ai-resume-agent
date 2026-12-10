@@ -5,8 +5,11 @@ Unit tests for pre-LLM data sanitization and PDF metadata stripping.
 import copy
 import tempfile
 import unittest
+from collections.abc import Sequence
 from pathlib import Path
 from unittest.mock import MagicMock, patch
+
+from PIL import Image
 
 from src.utils.data_sanitizer import (
     prune_non_target_languages,
@@ -15,6 +18,7 @@ from src.utils.data_sanitizer import (
 from src.utils.pdf_compiler import (
     LatexDiagnostic,
     PDFCompiler,
+    find_referenced_latex_assets,
     get_pdf_page_count,
     is_single_page_strategy,
     parse_pdflatex_diagnostics,
@@ -465,6 +469,56 @@ class TestPDFMetadataSanitization(unittest.TestCase):
             self.assertTrue(result.success)
             self.assertIn("stage-data-scientist-h-f_bnp-paribas_france_fr_resume", result.pdf_path)
             self.assertNotIn("H/F", result.pdf_path)
+
+    def test_compiler_hydrates_and_resolves_assets_via_texinputs_with_real_pdflatex(
+        self,
+    ) -> None:
+        """
+        Verify PDFCompiler invokes asset_hydrator for referenced ProfilePhoto/Signature
+        files and compiles cleanly via TEXINPUTS with real pdflatex.
+        """
+        tex_with_photo = (
+            "\\documentclass{article}\n"
+            "\\usepackage{graphicx}\n"
+            "\\begin{document}\n"
+            "\\includegraphics[width=2cm]{ProfilePhoto_light.jpg}\n"
+            "\\end{document}\n"
+        )
+        self.assertEqual(
+            find_referenced_latex_assets(tex_with_photo),
+            ("ProfilePhoto_light.jpg",),
+        )
+
+        hydrated_calls: list[list[str]] = []
+
+        def _fake_hydrator(names: Sequence[str], target_dir: str) -> None:
+            hydrated_calls.append(list(names))
+            Path(target_dir).mkdir(parents=True, exist_ok=True)
+            img_path = Path(target_dir) / "ProfilePhoto_light.jpg"
+            Image.new("RGB", (32, 32), color=(165, 39, 51)).save(img_path, format="JPEG")
+
+        with (
+            tempfile.TemporaryDirectory() as tmp_out,
+            tempfile.TemporaryDirectory() as tmp_assets,
+        ):
+            compiler = PDFCompiler(
+                output_dir=tmp_out,
+                assets_dir=tmp_assets,
+                asset_hydrator=_fake_hydrator,
+            )
+            result = compiler.compile_detailed(
+                tex_with_photo,
+                document_type="resume",
+                language="fr",
+                role="data-scientist",
+                company="bnp-paribas",
+                country="france",
+                strategy="targeted_resume",
+            )
+            self.assertEqual(hydrated_calls, [["ProfilePhoto_light.jpg"]])
+            self.assertTrue(result.success, msg=result.log_output)
+            self.assertEqual(result.diagnostics, ())
+            self.assertEqual(result.page_count, 1)
 
 
 class TestSkillAndLanguageSorting(unittest.TestCase):

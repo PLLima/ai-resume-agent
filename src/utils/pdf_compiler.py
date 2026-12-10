@@ -6,13 +6,25 @@ page-count verification, and metadata sanitization helpers for LaTeX PDFs.
 """
 
 import datetime
+import logging
 import os
 import re
 import subprocess
 import unicodedata
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from typing import Any
 
 from src.agents.base import strip_thinking_blocks
+from src.config import Config
+
+logger = logging.getLogger(__name__)
+
+MANAGED_LATEX_ASSET_FILENAMES: tuple[str, ...] = (
+    "ProfilePhoto.jpg",
+    "ProfilePhoto_light.jpg",
+    "Signature.pdf",
+)
 
 _HYPERSAFE_HOOK = (
     r"\AtBeginDocument{\ifdefined\hypersetup"
@@ -205,16 +217,64 @@ def strip_latex_metadata(latex_code: str) -> str:
     return f"{injection}\n{latex_code}"
 
 
+def find_referenced_latex_assets(latex_code: str) -> tuple[str, ...]:
+    """Return any managed profile/signature asset filenames referenced in LaTeX source."""
+    return tuple(
+        name for name in MANAGED_LATEX_ASSET_FILENAMES if name in latex_code
+    )
+
+
 class PDFCompiler:
     """
     Handles cleaning of LLM-generated LaTeX code, metadata stripping,
-    and compiling it into a PDF using pdflatex.
+    Cloudinary/local asset resolution, and compiling into a PDF using pdflatex.
     """
 
-    def __init__(self, output_dir: str = "output"):
+    def __init__(
+        self,
+        output_dir: str = "output",
+        *,
+        assets_dir: str | None = None,
+        asset_hydrator: Callable[[Sequence[str], str], Any] | None = None,
+    ):
         self.output_dir = output_dir
+        self.assets_dir = (
+            assets_dir if assets_dir is not None else Config.LATEX_ASSETS_DIR
+        )
+        self._asset_hydrator = asset_hydrator
         if not os.path.exists(self.output_dir):
             os.makedirs(self.output_dir)
+
+    def _ensure_referenced_assets(self, latex_code: str, project_dir: str) -> None:
+        referenced = find_referenced_latex_assets(latex_code)
+        if not referenced or self._asset_hydrator is None:
+            return
+        missing = [
+            name
+            for name in referenced
+            if not any(
+                os.path.exists(os.path.join(candidate_dir, name))
+                for candidate_dir in (self.assets_dir, project_dir, os.getcwd())
+                if candidate_dir
+            )
+        ]
+        if not missing:
+            return
+        try:
+            self._asset_hydrator(missing, self.assets_dir)
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            logger.warning("Unable to hydrate LaTeX assets %s: %s", missing, exc)
+
+    def _build_pdflatex_env(self, project_dir: str) -> dict[str, str]:
+        env = os.environ.copy()
+        search_dirs: list[str] = []
+        if self.assets_dir:
+            search_dirs.append(os.path.abspath(self.assets_dir))
+        search_dirs.append(os.path.abspath(project_dir))
+        existing = env.get("TEXINPUTS", "")
+        prefix = os.pathsep.join(search_dirs)
+        env["TEXINPUTS"] = f"{prefix}{os.pathsep}{existing}{os.pathsep}"
+        return env
 
     def clean_latex_code(self, raw_code: str) -> str:
         """Remove thinking blocks and markdown code fences from LLM-generated LaTeX."""
@@ -275,6 +335,9 @@ class PDFCompiler:
         with open(tex_filepath, "w", encoding="utf-8") as f:
             f.write(clean_code)
 
+        self._ensure_referenced_assets(clean_code, project_dir)
+        compile_env = self._build_pdflatex_env(project_dir)
+
         print(f"📄 LaTeX saved to {tex_filepath}")
         print("🔨 Compiling PDF with pdflatex...")
 
@@ -288,6 +351,7 @@ class PDFCompiler:
                 ],
                 capture_output=True,
                 text=True,
+                env=compile_env,
                 check=False,
             )
         except FileNotFoundError:

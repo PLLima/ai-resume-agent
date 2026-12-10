@@ -207,7 +207,17 @@ def main() -> None:
     filtered_content = pii_shield.restore_text(raw_filtered_content)
     latex_output = pii_shield.restore_text(raw_latex_output)
 
-    compiler = PDFCompiler()
+    compiler = PDFCompiler(
+        asset_hydrator=(
+            (
+                lambda names, dest: cloudinary_client.sync_latex_assets(
+                    dest, filenames=names
+                )
+            )
+            if cloudinary_client.is_configured()
+            else None
+        )
+    )
     compile_result = compiler.compile_detailed(
         latex_output,
         document_type=document_type,

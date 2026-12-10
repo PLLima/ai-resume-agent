@@ -66,6 +66,7 @@ class Config:
 
     # Asset Configurations
     DEFAULT_PROFILE_PHOTO = os.getenv("DEFAULT_PROFILE_PHOTO", None)
+    LATEX_ASSETS_DIR = os.getenv("LATEX_ASSETS_DIR", "assets/latex")
 
     # Cloudinary Configurations (optional; supports CLOUDINARY_URL or split vars)
     CLOUDINARY_URL = os.getenv("CLOUDINARY_URL", "")

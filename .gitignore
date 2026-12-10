@@ -223,8 +223,9 @@ agent-system-prompts.md
 def-database-structure.md
 def-cloudinary-structure.md
 
-# Compiled Output
+# Compiled Output & Synced Personal LaTeX Assets (Cloudinary cache)
 output/
+assets/latex/
 
 # Frontend & Desktop (React / Vite / Tauri)
 node_modules/

@@ -211,6 +211,74 @@ class TestCloudinaryClient(unittest.TestCase):
         )
         self.assertEqual(legacy_call.kwargs["data"]["invalidate"], "true")
 
+    def test_sync_latex_assets_downloads_and_caches_profile_and_signature_files(
+        self,
+    ) -> None:
+        """
+        Verify sync_latex_assets resolves URLs from Cloudinary `portfolio/images/profile`,
+        validates JPEG/PDF magic bytes, writes locally, and skips already-cached assets.
+        """
+        calls: list[str] = []
+
+        def _handler(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            calls.append(url)
+            if "/resources/by_asset_folder" in url:
+                return httpx.Response(
+                    200,
+                    json={
+                        "resources": [
+                            {
+                                "display_name": "profile-photo-default-light",
+                                "public_id": "profile-photo-default-light",
+                                "secure_url": (
+                                    "https://res.cloudinary.com/demo/image/upload/"
+                                    "v100/profile-photo-default-light.jpg"
+                                ),
+                            },
+                            {
+                                "display_name": "signature",
+                                "public_id": "signature",
+                                "secure_url": (
+                                    "https://res.cloudinary.com/demo/image/upload/"
+                                    "v100/signature.pdf"
+                                ),
+                            },
+                        ]
+                    },
+                )
+            if url.endswith("profile-photo-default-light.jpg"):
+                return httpx.Response(200, content=b"\xff\xd8\xff\xe0MOCKJPEG")
+            if url.endswith("signature.pdf"):
+                return httpx.Response(200, content=b"%PDF-1.4\n%MOCKSIGNATURE\n")
+            return httpx.Response(404)
+
+        creds = CloudinaryCredentials("demo", "key123", "secret456")
+        with (
+            tempfile.TemporaryDirectory() as tmp_dir,
+            httpx.Client(transport=httpx.MockTransport(_handler)) as mock_http,
+        ):
+            client = CloudinaryClient(credentials=creds, http_client=mock_http)
+            synced = client.sync_latex_assets(
+                tmp_dir, filenames=("ProfilePhoto_light.jpg", "Signature.pdf")
+            )
+            self.assertIn("ProfilePhoto_light.jpg", synced)
+            self.assertIn("Signature.pdf", synced)
+            self.assertTrue(
+                (Path(tmp_dir) / "ProfilePhoto_light.jpg").read_bytes().startswith(b"\xff\xd8\xff")
+            )
+            self.assertTrue(
+                (Path(tmp_dir) / "Signature.pdf").read_bytes().startswith(b"%PDF-")
+            )
+
+            # Second sync skips already-cached files without any HTTP calls
+            calls.clear()
+            cached = client.sync_latex_assets(
+                tmp_dir, filenames=("ProfilePhoto_light.jpg", "Signature.pdf")
+            )
+            self.assertEqual(set(cached.keys()), {"ProfilePhoto_light.jpg", "Signature.pdf"})
+            self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()

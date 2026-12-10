@@ -7,7 +7,7 @@ import logging
 import os
 import shutil
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -149,8 +149,21 @@ class DocumentStudioService:
         self._db_factory = db_factory if db_factory is not None else self._default_db
         self._reasoner_factory = reasoner_factory
         self._coder_factory = coder_factory
-        self._compiler = compiler if compiler is not None else PDFCompiler()
+        self._compiler = (
+            compiler
+            if compiler is not None
+            else PDFCompiler(asset_hydrator=self._hydrate_latex_assets)
+        )
         self._artifacts: dict[str, str] = {}
+
+    def _hydrate_latex_assets(
+        self, filenames: Sequence[str], target_dir: str
+    ) -> dict[str, str]:
+        if not self._integrations.cloudinary.is_configured():
+            return {}
+        return self._integrations.cloudinary.sync_latex_assets(
+            target_dir, filenames=filenames
+        )
 
     def _create_reasoner(self, provider: LLMProviderName) -> ReasonerAgent:
         if self._reasoner_factory is not None:
