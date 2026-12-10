@@ -1,17 +1,28 @@
 """
-Local vision-based application context extractor for screenshots and images.
-Handles job postings, recruiter messages, company/product pages, career fair flyers,
-and general notes using Ollama's native multimodal vision (e.g., qwen3.5:9b).
+Hybrid application-context extractor for screenshots and images.
+
+Routes image transcription based on the active LLM provider:
+- Cloud Gemini (`provider="gemini"`): uses native Gemini Vision (`gemini-4-hydrogen`,
+  0 MB local RAM) to transcribe job postings, recruiter messages, company/product
+  pages, or event flyers into structured JSON.
+- Local Ollama (`provider="ollama"`): uses lightweight CPU-only Tesseract OCR
+  (~50 MB RAM) instead of loading a local multimodal vision projector so low-RAM
+  desktops never freeze.
 """
 
 import base64
 import binascii
+import io
 import json
 import re
+import shutil
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import unquote, urlparse
+
+import pytesseract  # type: ignore[import-untyped]
+from PIL import Image, UnidentifiedImageError
 
 from src.agents.base import AgentFactory, BaseAgent
 from src.config import Config
@@ -19,6 +30,7 @@ from src.config import Config
 MAX_IMAGES_PER_REQUEST = 5
 MAX_IMAGE_BYTES = 10 * 1024 * 1024
 _SUPPORTED_EXTENSIONS: frozenset[str] = frozenset({".png", ".jpg", ".jpeg", ".webp"})
+_PREFERRED_TESSERACT_LANGS: tuple[str, ...] = ("eng", "fra", "por")
 
 _DATA_URL_PREFIX_RE = re.compile(r"^data:image/[a-zA-Z0-9.+-]+;base64,", re.IGNORECASE)
 _JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL | re.IGNORECASE)
@@ -50,6 +62,51 @@ class ExtractedJobPosting:
     company: str = ""
     country: str = ""
     content_type: str = "job_posting"
+
+
+def is_tesseract_available() -> bool:
+    """Return True when the local `tesseract` OCR binary is available on PATH."""
+    return shutil.which("tesseract") is not None
+
+
+def _select_tesseract_languages() -> str:
+    """Build a `+`-joined Tesseract language string from installed EN/FR/PT packs."""
+    try:
+        installed = set(pytesseract.get_languages(config=""))
+    except Exception:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+        return "eng"
+
+    selected = [lang for lang in _PREFERRED_TESSERACT_LANGS if lang in installed]
+    return "+".join(selected) if selected else "eng"
+
+
+def extract_text_with_tesseract(image_bytes_list: Sequence[bytes]) -> ExtractedJobPosting:
+    """
+    Transcribe one or more validated image buffers locally with Tesseract OCR (~50 MB RAM).
+    """
+    if not is_tesseract_available():
+        raise ValueError(
+            "Tesseract OCR is not installed locally. Install it with: "
+            "sudo apt install -y tesseract-ocr tesseract-ocr-fra tesseract-ocr-por "
+            "(or switch to Cloud: Gemini)."
+        )
+
+    lang_spec = _select_tesseract_languages()
+    chunks: list[str] = []
+    for raw_bytes in image_bytes_list:
+        try:
+            with Image.open(io.BytesIO(raw_bytes)) as img:
+                text = str(pytesseract.image_to_string(img, lang=lang_spec)).strip()
+        except (UnidentifiedImageError, OSError) as exc:
+            raise ValueError("Unable to decode image for local Tesseract OCR.") from exc
+        if text:
+            chunks.append(text)
+
+    combined = "\n\n---\n\n".join(chunks).strip()
+    return ExtractedJobPosting(
+        job_description=combined,
+        content_type="job_posting" if combined else "mixed",
+    )
 
 
 def _is_supported_image_bytes(raw: bytes) -> bool:
@@ -175,17 +232,20 @@ def parse_extraction_response(raw_output: str) -> ExtractedJobPosting:
 
 
 class JobDescriptionImageExtractor:
-    """Extracts structured application context from screenshots/images via local vision LLM."""
+    """
+    Extracts structured application context from screenshots/images using:
+    - Cloud Gemini Vision when `provider == "gemini"` (0 MB local RAM), or
+    - Local Tesseract OCR when `provider == "ollama"` (~50 MB RAM, never loads
+      an Ollama vision projector).
+    """
 
     def __init__(
         self,
         *,
         agent_factory: Callable[[], BaseAgent] | None = None,
-        model_name: str = Config.CODER_MODEL,
-    ):
-        self._agent_factory = (
-            agent_factory if agent_factory is not None else AgentFactory.create_agent
-        )
+        model_name: str | None = None,
+    ) -> None:
+        self._agent_factory = agent_factory
         self.model_name = model_name
 
     def extract_from_inputs(
@@ -193,9 +253,10 @@ class JobDescriptionImageExtractor:
         *,
         encoded_images: Sequence[str] = (),
         local_paths: Sequence[str] = (),
-        keep_alive: float | str | None = Config.OLLAMA_KEEP_ALIVE,
+        keep_alive: float | str | None = None,
+        provider: str | None = None,
     ) -> ExtractedJobPosting:
-        """Decode base64 images and/or validated local image paths and run local vision."""
+        """Decode base64/local images and route to Gemini Vision or local Tesseract OCR."""
         total = len(encoded_images) + len(local_paths)
         if total == 0:
             raise ValueError("At least one screenshot or image path is required.")
@@ -207,12 +268,24 @@ class JobDescriptionImageExtractor:
         decoded = [decode_and_validate_image(item) for item in encoded_images]
         decoded.extend(load_and_validate_local_image(item) for item in local_paths)
 
-        agent = self._agent_factory()
+        active_provider = Config.resolve_provider(provider)
+        if active_provider == "ollama":
+            return extract_text_with_tesseract(decoded)
+
+        if self._agent_factory is None and not Config.is_gemini_configured():
+            return extract_text_with_tesseract(decoded)
+
+        agent = (
+            self._agent_factory()
+            if self._agent_factory is not None
+            else AgentFactory.create_agent("gemini")
+        )
+        vision_model = self.model_name or Config.get_stage_model("gemini", "coder")
         raw_output = agent.generate(
             prompt=_EXTRACTION_PROMPT,
-            model_name=self.model_name,
+            model_name=vision_model,
             think=False,
-            keep_alive=keep_alive,
+            keep_alive=keep_alive if keep_alive is not None else 0,
             images=decoded,
         )
         return parse_extraction_response(raw_output)
@@ -221,9 +294,12 @@ class JobDescriptionImageExtractor:
         self,
         encoded_images: Sequence[str],
         *,
-        keep_alive: float | str | None = Config.OLLAMA_KEEP_ALIVE,
+        keep_alive: float | str | None = None,
+        provider: str | None = None,
     ) -> ExtractedJobPosting:
         """Backward-compatible wrapper extracting from base64-encoded image strings."""
         return self.extract_from_inputs(
-            encoded_images=encoded_images, keep_alive=keep_alive
+            encoded_images=encoded_images,
+            keep_alive=keep_alive,
+            provider=provider,
         )
