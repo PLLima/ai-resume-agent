@@ -1,0 +1,230 @@
+import type {
+  BlueprintResponse,
+  CompileLatexRequest,
+  CompileResponse,
+  FixLatexRequest,
+  GenerateLatexRequest,
+  GenerateRequest,
+  HealthResponse,
+  LatexGenerationResponse,
+  SaveDocumentRequest,
+  SaveDocumentResponse,
+  StreamEvent,
+} from './types';
+
+export const DEFAULT_API_BASE_URL =
+  import.meta.env.VITE_API_BASE_URL?.trim() || 'http://127.0.0.1:8000';
+
+export class ApiError extends Error {
+  public readonly status: number;
+
+  constructor(message: string, status: number) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+  }
+}
+
+async function parseJsonResponse<T>(response: Response): Promise<T> {
+  if (!response.ok) {
+    let detail = `HTTP ${response.status}`;
+    try {
+      const errBody = (await response.json()) as { detail?: unknown };
+      if (typeof errBody.detail === 'string') {
+        detail = errBody.detail;
+      } else if (errBody.detail !== undefined) {
+        detail = JSON.stringify(errBody.detail);
+      }
+    } catch {
+      const text = await response.text().catch(() => '');
+      if (text) {
+        detail = text;
+      }
+    }
+    throw new ApiError(detail, response.status);
+  }
+  return (await response.json()) as T;
+}
+
+/**
+ * Parse complete SSE event frames from an incremental text buffer.
+ * Returns parsed events plus any trailing incomplete frame fragment.
+ */
+export function extractSseFrames(buffer: string): {
+  events: StreamEvent[];
+  remainder: string;
+} {
+  const normalized = buffer.replace(/\r\n/g, '\n');
+  const blocks = normalized.split('\n\n');
+  const remainder = blocks.pop() ?? '';
+  const events: StreamEvent[] = [];
+
+  for (const block of blocks) {
+    if (!block.trim()) {
+      continue;
+    }
+    let eventName = 'message';
+    const dataLines: string[] = [];
+
+    for (const line of block.split('\n')) {
+      if (line.startsWith('event:')) {
+        eventName = line.slice('event:'.length).trim();
+      } else if (line.startsWith('data:')) {
+        dataLines.push(line.slice('data:'.length).trim());
+      }
+    }
+
+    if (dataLines.length === 0) {
+      continue;
+    }
+
+    const parsedData: unknown = JSON.parse(dataLines.join('\n'));
+    events.push({ event: eventName, data: parsedData } as StreamEvent);
+  }
+
+  return { events, remainder };
+}
+
+export class StudioApiClient {
+  private readonly baseUrl: string;
+
+  constructor(baseUrl: string = DEFAULT_API_BASE_URL) {
+    this.baseUrl = baseUrl.replace(/\/+$/, '');
+  }
+
+  public getArtifactPdfUrl(artifactId: string): string {
+    return `${this.baseUrl}/api/artifacts/${encodeURIComponent(artifactId)}/pdf`;
+  }
+
+  public async fetchHealth(signal?: AbortSignal): Promise<HealthResponse> {
+    const response = await fetch(`${this.baseUrl}/api/health`, {
+      method: 'GET',
+      signal,
+    });
+    return parseJsonResponse<HealthResponse>(response);
+  }
+
+  public async generateBlueprint(
+    payload: GenerateRequest,
+    signal?: AbortSignal,
+  ): Promise<BlueprintResponse> {
+    const response = await fetch(`${this.baseUrl}/api/pipeline/blueprint`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<BlueprintResponse>(response);
+  }
+
+  public async generateLatex(
+    payload: GenerateLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<LatexGenerationResponse> {
+    const response = await fetch(`${this.baseUrl}/api/pipeline/latex`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<LatexGenerationResponse>(response);
+  }
+
+  public async compileLatex(
+    payload: CompileLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<CompileResponse> {
+    const response = await fetch(`${this.baseUrl}/api/latex/compile`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<CompileResponse>(response);
+  }
+
+  public async fixLatex(
+    payload: FixLatexRequest,
+    signal?: AbortSignal,
+  ): Promise<LatexGenerationResponse> {
+    const response = await fetch(`${this.baseUrl}/api/latex/fix`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<LatexGenerationResponse>(response);
+  }
+
+  public async saveDocument(
+    payload: SaveDocumentRequest,
+    signal?: AbortSignal,
+  ): Promise<SaveDocumentResponse> {
+    const response = await fetch(`${this.baseUrl}/api/documents/save`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+    return parseJsonResponse<SaveDocumentResponse>(response);
+  }
+
+  public async streamPipeline(
+    payload: GenerateRequest,
+    onEvent: (event: StreamEvent) => void,
+    signal?: AbortSignal,
+  ): Promise<void> {
+    const response = await fetch(`${this.baseUrl}/api/pipeline/stream`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Accept: 'text/event-stream',
+      },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!response.ok) {
+      await parseJsonResponse<never>(response);
+    }
+
+    if (!response.body) {
+      const fullText = await response.text();
+      const { events } = extractSseFrames(`${fullText}\n\n`);
+      for (const evt of events) {
+        onEvent(evt);
+      }
+      return;
+    }
+
+    const reader = response.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+
+    try {
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) {
+          break;
+        }
+        buffer += decoder.decode(value, { stream: true });
+        const parsed = extractSseFrames(buffer);
+        buffer = parsed.remainder;
+        for (const evt of parsed.events) {
+          onEvent(evt);
+        }
+      }
+      buffer += decoder.decode();
+      if (buffer.trim()) {
+        const trailing = extractSseFrames(`${buffer}\n\n`);
+        for (const evt of trailing.events) {
+          onEvent(evt);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+  }
+}
+
+export const studioApi = new StudioApiClient();

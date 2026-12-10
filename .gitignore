@@ -225,3 +225,8 @@ def-cloudinary-structure.md
 
 # Compiled Output
 output/
+
+# Frontend & Desktop (React / Vite / Tauri)
+node_modules/
+frontend/dist/
+src-tauri/target/
