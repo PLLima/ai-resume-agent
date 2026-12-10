@@ -94,7 +94,7 @@ export function StrategyBanner({
   }
 
   const completedCount = processItems.filter(
-    (item) => item.status === 'ready' || item.status === 'error',
+    (item) => item.status === 'ready',
   ).length;
   const isCoverLetter = documentType === 'cover_letter';
   const isAnglo = resolution?.cultural_standard === 'anglo_saxon';

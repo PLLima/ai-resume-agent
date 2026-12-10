@@ -387,6 +387,29 @@ export function App({ api = studioApi }: AppProps) {
     setStatusMessage('Operation aborted.');
   };
 
+  const markActiveBatchFailed = (fallbackStatus: string) => {
+    setDocs((prev) => {
+      const next = { ...prev };
+      let markedRunning = false;
+      for (const key of Object.keys(next) as WorkspaceSlotKey[]) {
+        if (next[key].status === 'running') {
+          next[key] = { ...next[key], status: 'error' };
+          markedRunning = true;
+        } else if (next[key].status === 'queued') {
+          next[key] = { ...next[key], status: 'idle' };
+        }
+      }
+      if (!markedRunning) {
+        const current = activeSlotRef.current;
+        if (next[current] && next[current].status === 'idle') {
+          next[current] = { ...next[current], status: 'error' };
+        }
+      }
+      return next;
+    });
+    setStatusMessage(fallbackStatus);
+  };
+
   const applyExtractedImageContext = (extracted: {
     job_description: string;
     role: string;
@@ -436,6 +459,7 @@ export function App({ api = studioApi }: AppProps) {
       applyExtractedImageContext(extracted);
       setStatusMessage('Extracted context from image.');
     } catch (err) {
+      setStatusMessage('Image extraction failed.');
       setErrorBanner(
         err instanceof Error
           ? err.message
@@ -465,6 +489,7 @@ export function App({ api = studioApi }: AppProps) {
       applyExtractedImageContext(extracted);
       setStatusMessage('Extracted context from pasted image file.');
     } catch (err) {
+      setStatusMessage('Image extraction failed.');
       setErrorBanner(
         err instanceof Error
           ? err.message
@@ -592,6 +617,7 @@ export function App({ api = studioApi }: AppProps) {
         );
       }
     } else if (evt.event === 'error') {
+      markActiveBatchFailed('Pipeline failed.');
       setErrorBanner(evt.data.message);
       void loadHealth();
     }
@@ -635,6 +661,7 @@ export function App({ api = studioApi }: AppProps) {
       await api.streamPipeline(request, handleStreamEvent, controller.signal);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        markActiveBatchFailed('Pipeline failed.');
         setErrorBanner(err instanceof Error ? err.message : 'Pipeline failed.');
         void loadHealth();
       }
@@ -786,6 +813,7 @@ export function App({ api = studioApi }: AppProps) {
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        markActiveBatchFailed('Blueprint draft failed.');
         setErrorBanner(
           err instanceof Error ? err.message : 'Blueprint draft failed.',
         );
@@ -847,6 +875,8 @@ export function App({ api = studioApi }: AppProps) {
             );
           } else if (evt.event === 'error') {
             hadError = true;
+            updateDoc(targetSlot, (prev) => ({ ...prev, status: 'error' }));
+            setStatusMessage('LaTeX generation failed.');
             setErrorBanner(evt.data.message);
             void loadHealth();
           }
@@ -858,6 +888,8 @@ export function App({ api = studioApi }: AppProps) {
       }
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        updateDoc(targetSlot, (prev) => ({ ...prev, status: 'error' }));
+        setStatusMessage('LaTeX generation failed.');
         setErrorBanner(
           err instanceof Error ? err.message : 'LaTeX generation failed.',
         );
@@ -898,6 +930,7 @@ export function App({ api = studioApi }: AppProps) {
       );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        setStatusMessage('Compilation failed.');
         setErrorBanner(
           err instanceof Error ? err.message : 'Compilation failed.',
         );
@@ -948,6 +981,7 @@ export function App({ api = studioApi }: AppProps) {
       );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        setStatusMessage('AI repair failed.');
         setErrorBanner(
           err instanceof Error ? err.message : 'AI repair failed.',
         );
@@ -1002,6 +1036,7 @@ export function App({ api = studioApi }: AppProps) {
       setStatusMessage(`${getSlotDisplayLabel(targetSlot)} saved.`);
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        setStatusMessage('Save failed.');
         setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
         void loadHealth();
       }
@@ -1031,6 +1066,7 @@ export function App({ api = studioApi }: AppProps) {
       );
     } catch (err) {
       if ((err as Error).name !== 'AbortError') {
+        setStatusMessage('Save failed.');
         setErrorBanner(err instanceof Error ? err.message : 'Save failed.');
         void loadHealth();
       }

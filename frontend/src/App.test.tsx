@@ -41,7 +41,7 @@ function createMockApi(overrides?: Partial<HealthResponse>): StudioApiClient {
     components: [
       { id: 'mongodb', name: 'MongoDB', status: 'ok', detail: 'Connected.', required: true },
       { id: 'gemini', name: 'Gemini API', status: 'ok', detail: 'Verified.', required: false },
-      { id: 'ollama', name: 'Ollama (Local 4B)', status: 'ok', detail: 'Running.', required: false },
+      { id: 'ollama', name: 'Local Ollama', status: 'ok', detail: 'Running.', required: false },
       { id: 'pdflatex', name: 'pdflatex', status: 'ok', detail: 'Found.', required: true },
       { id: 'tesseract', name: 'Tesseract OCR', status: 'ok', detail: 'Found.', required: false },
       { id: 'cloudinary', name: 'Cloudinary', status: 'ok', detail: 'Connected.', required: false },
@@ -889,5 +889,73 @@ describe('App Studio Workspace', () => {
     expect(banner).toHaveTextContent(/Anglo-Saxon Register \(Signature\)/i);
     expect(banner).not.toHaveTextContent(/Anglo-Saxon \(No Photo\)/i);
     expect(banner).not.toHaveTextContent(/Targeted ATS/i);
+  });
+
+  it('clears running batch spinners and updates status text when a stream emits an error', async () => {
+    const user = userEvent.setup();
+    const api = createMockApi();
+
+    vi.spyOn(api, 'streamPipeline').mockImplementation(
+      async (_payload, onEvent) => {
+        onEvent({
+          event: 'strategy',
+          data: {
+            strategy: 'targeted_resume',
+            cultural_standard: 'anglo_saxon',
+            resolved_language: 'en',
+            company_type: 'quant_ib',
+            origin_country: 'US',
+            rationale: 'Anglo-Saxon standard.',
+            company_summary: 'Investment bank.',
+            engineering_focus: '',
+            sources: [],
+            corpus_precedent: '',
+          },
+        });
+        onEvent({
+          event: 'status',
+          data: {
+            stage: 'reasoner',
+            document_type: 'resume',
+            language: 'en',
+            message: 'Running Reasoner for Resume (EN)...',
+          },
+        });
+        onEvent({
+          event: 'error',
+          data: {
+            message: "ResponseError: model 'qwen3.5:4b' not found (status code: 404)",
+          },
+        });
+      },
+    );
+
+    render(<App api={api} />);
+
+    await user.click(screen.getByRole('button', { name: /^Cover Letter$/i }));
+    await user.type(screen.getByLabelText(/Job Title/i), 'Quant Analyst');
+    await user.type(screen.getByLabelText(/Company/i), 'JPMorganChase');
+    await user.type(screen.getByLabelText(/Country/i), 'France');
+    await user.type(
+      screen.getByLabelText(/Job Description & Context/i),
+      'Quantitative research internship.',
+    );
+
+    await user.click(
+      screen.getByRole('button', { name: /Generate Resume \+ Cover Letter/i }),
+    );
+
+    await screen.findByText(/model 'qwen3\.5:4b' not found/i);
+
+    // Status text must not remain frozen on the in-flight stage message
+    expect(
+      screen.queryByText(/Running Reasoner for Resume \(EN\)\.\.\./i),
+    ).not.toBeInTheDocument();
+    expect(screen.getByText(/^Pipeline failed\.$/i)).toBeInTheDocument();
+
+    // Batch summary shows 0/2 ready with no stuck spinning loader
+    const batchSummary = screen.getByTestId('batch-process-summary');
+    expect(batchSummary).toHaveTextContent(/Batch \(0\/2\):/i);
+    expect(batchSummary.querySelector('.animate-spin')).toBeNull();
   });
 });
