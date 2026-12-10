@@ -2,7 +2,6 @@
 name = "ai-resume-studio"
 version = "0.1.0"
 description = "Cross-platform desktop studio for AI Resume & Cover Letter Architect"
-authors = ["Pedro Lubaszewski Lima"]
 edition = "2021"
 
 [lib]
