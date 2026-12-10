@@ -20,6 +20,7 @@ from src.utils.cloudinary_client import CloudinaryClient
 from src.utils.data_sanitizer import sanitize_professional_data
 from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import PDFCompiler
+from src.utils.pii_shield import PIIShield
 
 _DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
     "networking_resume": "general-tech-in-person-networking",
@@ -109,8 +110,15 @@ def main() -> None:
         default=None,
         help="Path to a UTF-8 text or markdown file containing the job description",
     )
+    parser.add_argument(
+        "--provider",
+        choices=["gemini", "ollama"],
+        default=None,
+        help="Override LLM provider (defaults to LLM_PROVIDER from .env)",
+    )
 
     args = parser.parse_args()
+    active_provider = Config.resolve_provider(args.provider)
     document_type: str = args.document_type
     language: str = args.language
     raw_strategy: str = args.strategy
@@ -163,28 +171,41 @@ def main() -> None:
         target_role, args.job_description, args.jd_file
     )
 
-    reasoner = ReasonerAgent()
-    coder = CoderAgent()
-    shared_model = reasoner.model_name == coder.model_name
+    reasoner = ReasonerAgent(provider=active_provider)
+    coder = CoderAgent(provider=active_provider)
+    shared_model = (
+        active_provider == "ollama" and reasoner.model_name == coder.model_name
+    )
     reasoner_keep_alive: float | str = Config.OLLAMA_KEEP_ALIVE if shared_model else 0
 
-    filtered_content = reasoner.analyze_and_filter(
-        job_description=job_description,
-        professional_data=sanitized_professional_data,
+    pii_shield = (
+        PIIShield.from_professional_data(sanitized_professional_data)
+        if active_provider == "gemini"
+        else PIIShield()
+    )
+    llm_professional_data = pii_shield.mask_data(sanitized_professional_data)
+    llm_job_description = pii_shield.mask_text(job_description)
+
+    raw_filtered_content = reasoner.analyze_and_filter(
+        job_description=llm_job_description,
+        professional_data=llm_professional_data,
         strategy=strategy,
         document_type=document_type,
         target_language=language,
         keep_alive=reasoner_keep_alive,
     )
 
-    latex_output = coder.generate_latex(
-        filtered_content=filtered_content,
+    raw_latex_output = coder.generate_latex(
+        filtered_content=raw_filtered_content,
         document_type=document_type,
         strategy=strategy,
         profile_photo_filename=profile_photo,
         target_language=language,
         keep_alive=0,
     )
+
+    filtered_content = pii_shield.restore_text(raw_filtered_content)
+    latex_output = pii_shield.restore_text(raw_latex_output)
 
     compiler = PDFCompiler()
     compile_result = compiler.compile_detailed(

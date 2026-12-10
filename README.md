@@ -6,13 +6,13 @@ By running a sequential dual-LLM pipeline locally via Ollama, professional data 
 
 ## 🧠 Architecture
 
-The system runs a two-stage pipeline backed by a shared local model (`qwen3.5:9b`) in distinct reasoning modes so weights stay loaded in RAM between stages and unload immediately after Stage 2:
+The system runs a hybrid two-stage pipeline supporting **Cloud Gemini (`gemini-4-hydrogen`)** as the fast default (paired with reversible local PII masking) and **Local Ollama (`qwen3.5:4b`, `OLLAMA_NUM_CTX=4096`, `OLLAMA_KEEP_ALIVE=0`, `OLLAMA_NUM_THREADS=4`)** as a freeze-safe offline fallback:
 
-1. **The Reasoner (`qwen3.5:9b`, `think=True`):**
+1. **The Reasoner (`think=True` → `ThinkingLevel.HIGH` on Gemini / `think=True` on Ollama):**
    Analyzes the target Job Description and cross-references it with your target-language-pruned MongoDB career database to select relevant experiences, skills, and projects. It outputs a structured blueprint strictly in the target language, tagging each entry as either `[TARGET MATCH]` or `[SECONDARY ENTRY]` while enforcing strategy-specific cardinality limits (e.g., Continental 1-flagship budgets).
 
-2. **The Coder (`qwen3.5:9b`, `think=False`):**
-   Reuses the resident model weights without chain-of-thought latency, consuming the Reasoner's tagged blueprint and dynamic strategy rules to generate compilable LaTeX code strictly in the target language with standardized black candidate-name header styling, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
+2. **The Coder (`think=False` → `ThinkingLevel.LOW` on Gemini / `think=False` on Ollama):**
+   Consumes the Reasoner's tagged blueprint and dynamic strategy rules to generate compilable LaTeX code strictly in the target language with standardized black candidate-name header styling, PDF metadata hygiene directives, and configurable profile photo assets (`{profile_photo_filename}`).
 
 ## 📑 5-Tier Document Ecosystem
 
@@ -46,8 +46,7 @@ The architecture supports five distinct document strategies:
 ## 🛠️ Installation & Usage
 
 ### Prerequisites
-- [Ollama](https://ollama.com/) installed and running locally.
-- Model downloaded: `qwen3.5:9b` (`ollama pull qwen3.5:9b`).
+- Either a **Google Gemini API key** (`GEMINI_API_KEY`, recommended default with `gemini-4-hydrogen`) OR [Ollama](https://ollama.com/) installed locally with `qwen3.5:4b` (`ollama pull qwen3.5:4b`).
 - Python 3.10+
 - Node.js 20+ (for the Studio frontend).
 - Rust toolchain (`rustup` / `cargo`) + OS WebView libraries (`libwebkit2gtk-4.1-dev`, `libayatana-appindicator3-dev`, `librsvg2-dev`, `patchelf` on Linux) for the native Tauri 2 desktop app.
@@ -65,9 +64,14 @@ pip install -r requirements.txt
 
 # Set up your environment variables in .env:
 # - MongoDB: MONGODB_URI, DB_NAME=portfolio
-# - Ollama / Models: LLM_PROVIDER=ollama, REASONER_MODEL=qwen3.5:9b,
-#   CODER_MODEL=qwen3.5:9b, REASONER_THINK=true, CODER_THINK=false,
-#   OLLAMA_KEEP_ALIVE=5m, OLLAMA_NUM_CTX=8192
+# - Hybrid LLM Providers:
+#   LLM_PROVIDER=gemini (or ollama)
+#   GEMINI_API_KEY=<your_google_ai_studio_key>
+#   GEMINI_REASONER_MODEL=gemini-4-hydrogen, GEMINI_CODER_MODEL=gemini-4-hydrogen,
+#   GEMINI_RESEARCH_MODEL=gemini-4-hydrogen, GEMINI_USE_GOOGLE_SEARCH=true
+#   REASONER_MODEL=qwen3.5:4b, CODER_MODEL=qwen3.5:4b,
+#   REASONER_THINK=true, CODER_THINK=false,
+#   OLLAMA_KEEP_ALIVE=0, OLLAMA_NUM_CTX=4096, OLLAMA_NUM_THREADS=4
 # - Cloudinary (optional, enables raw PDF publishing & baseline cleanup):
 #   CLOUDINARY_URL=cloudinary://<api_key>:<api_secret>@<cloud_name>
 #   (or split: CLOUDINARY_CLOUD_NAME, CLOUDINARY_API_KEY, CLOUDINARY_API_SECRET)

@@ -3,11 +3,17 @@ Configuration module for the AI Resume Agent.
 """
 
 import os
+from typing import Literal
 
 from dotenv import load_dotenv
 
 # Load environment variables from .env
 load_dotenv()
+
+LLMProviderName = Literal["gemini", "ollama"]
+StageName = Literal["reasoner", "coder", "research"]
+
+SUPPORTED_LLM_PROVIDERS: frozenset[str] = frozenset({"gemini", "ollama"})
 
 
 def _parse_bool_env(name: str, default: bool) -> bool:
@@ -31,19 +37,30 @@ class Config:
     MONGODB_URI = os.getenv("MONGODB_URI", "mongodb://localhost:27017")
     DB_NAME = os.getenv("DB_NAME", "portfolio")
 
+    # Local Ollama Configurations (freeze-safe 4B defaults for 14 GiB CPU hosts)
     OLLAMA_HOST = os.getenv("OLLAMA_HOST", "http://localhost:11434")
     OLLAMA_TIMEOUT = float(os.getenv("OLLAMA_TIMEOUT", "600.0"))  # 10 minutes default
     OLLAMA_NUM_CTX = int(
-        os.getenv("OLLAMA_NUM_CTX", "8192")
-    )  # Context limit to balance memory and capability
+        os.getenv("OLLAMA_NUM_CTX", "4096")
+    )  # Bounded context window to keep local KV-cache within safe RAM limits
     OLLAMA_KEEP_ALIVE = os.getenv(
-        "OLLAMA_KEEP_ALIVE", "5m"
-    )  # Keep-alive window when Stage 1 and Stage 2 share the same model
+        "OLLAMA_KEEP_ALIVE", "0"
+    )  # Unload weights promptly by default to free desktop RAM
+    OLLAMA_NUM_THREADS = int(
+        os.getenv("OLLAMA_NUM_THREADS", "4")
+    )  # Reserve OS/desktop CPU cores so inference never starves the GUI
+
+    # Cloud Gemini API Configurations (Option C hybrid cloud default)
+    GEMINI_API_KEY = os.getenv("GEMINI_API_KEY", "").strip()
+    GEMINI_REASONER_MODEL = os.getenv("GEMINI_REASONER_MODEL", "gemini-4-hydrogen")
+    GEMINI_CODER_MODEL = os.getenv("GEMINI_CODER_MODEL", "gemini-4-hydrogen")
+    GEMINI_RESEARCH_MODEL = os.getenv("GEMINI_RESEARCH_MODEL", "gemini-4-hydrogen")
+    GEMINI_USE_GOOGLE_SEARCH = _parse_bool_env("GEMINI_USE_GOOGLE_SEARCH", True)
 
     # Model Configurations
-    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").lower()
-    REASONER_MODEL = os.getenv("REASONER_MODEL", "qwen3.5:9b")
-    CODER_MODEL = os.getenv("CODER_MODEL", "qwen3.5:9b")
+    LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama").strip().lower()
+    REASONER_MODEL = os.getenv("REASONER_MODEL", "qwen3.5:4b")
+    CODER_MODEL = os.getenv("CODER_MODEL", "qwen3.5:4b")
     REASONER_THINK = _parse_bool_env("REASONER_THINK", True)
     CODER_THINK = _parse_bool_env("CODER_THINK", False)
 
@@ -64,3 +81,37 @@ class Config:
     GITHUB_PORTFOLIO_WORKFLOW = os.getenv("GITHUB_PORTFOLIO_WORKFLOW", "deploy.yml")
     GITHUB_PORTFOLIO_REF = os.getenv("GITHUB_PORTFOLIO_REF", "main")
     GITHUB_API_TIMEOUT = float(os.getenv("GITHUB_API_TIMEOUT", "30.0"))
+
+    @classmethod
+    def is_gemini_configured(cls) -> bool:
+        """Return True when a non-empty GEMINI_API_KEY is available."""
+        return bool(cls.GEMINI_API_KEY.strip())
+
+    @classmethod
+    def resolve_provider(cls, provider: str | None = None) -> LLMProviderName:
+        """Normalize and validate an LLM provider name (`gemini` or `ollama`)."""
+        candidate = (provider or cls.LLM_PROVIDER or "ollama").strip().lower()
+        if candidate == "gemini":
+            return "gemini"
+        if candidate == "ollama":
+            return "ollama"
+        raise ValueError(f"Unsupported LLM provider: {candidate}")
+
+    @classmethod
+    def get_stage_model(
+        cls,
+        provider: str | None,
+        stage: StageName,
+    ) -> str:
+        """Return the configured model name for a given provider and pipeline stage."""
+        active_provider = cls.resolve_provider(provider)
+        if active_provider == "gemini":
+            if stage == "reasoner":
+                return cls.GEMINI_REASONER_MODEL
+            if stage == "research":
+                return cls.GEMINI_RESEARCH_MODEL
+            return cls.GEMINI_CODER_MODEL
+
+        if stage == "reasoner":
+            return cls.REASONER_MODEL
+        return cls.CODER_MODEL

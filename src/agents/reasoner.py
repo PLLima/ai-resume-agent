@@ -16,12 +16,16 @@ class ReasonerAgent:
 
     def __init__(
         self,
-        model_name: str = Config.REASONER_MODEL,
-        think: bool = Config.REASONER_THINK,
-    ):
-        self.model_name = model_name
-        self.think = think
-        self.llm = AgentFactory.create_agent()
+        model_name: str | None = None,
+        think: bool | None = None,
+        provider: str | None = None,
+    ) -> None:
+        self.provider = Config.resolve_provider(provider)
+        self.model_name = model_name or Config.get_stage_model(
+            self.provider, "reasoner"
+        )
+        self.think = Config.REASONER_THINK if think is None else think
+        self.llm = AgentFactory.create_agent(self.provider)
 
     def analyze_and_filter(
         self,
@@ -38,9 +42,12 @@ class ReasonerAgent:
         mode_label = "thinking ON" if self.think else "thinking OFF"
         print(
             f"🧠 STARTING STAGE 1: {self.model_name} "
-            f"(Reasoning and Selection | {mode_label})"
+            f"({self.provider} | Reasoning and Selection | {mode_label})"
         )
-        print(f"Loading {self.model_name} into RAM (This might take a few seconds)...")
+        if self.provider == "ollama":
+            print(f"Loading {self.model_name} into RAM (This might take a few seconds)...")
+        else:
+            print(f"Sending PII-shielded prompt to {self.model_name} ({self.provider})...")
 
         prompt = get_reasoner_prompt(
             job_description=job_description,
@@ -58,12 +65,13 @@ class ReasonerAgent:
         )
 
         print(f"\n✅ {self.model_name} summary completed:\n", filtered_content)
-        if keep_alive in (0, 0.0, "0", "0s"):
-            print(f"\n🧹 {self.model_name} removed from RAM.\n")
-        else:
-            print(
-                f"\n♨️ {self.model_name} kept warm in RAM for Stage 2 "
-                f"(keep_alive={keep_alive}).\n"
-            )
+        if self.provider == "ollama":
+            if keep_alive in (0, 0.0, "0", "0s"):
+                print(f"\n🧹 {self.model_name} removed from RAM.\n")
+            else:
+                print(
+                    f"\n♨️ {self.model_name} kept warm in RAM for Stage 2 "
+                    f"(keep_alive={keep_alive}).\n"
+                )
 
         return filtered_content

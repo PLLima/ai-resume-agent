@@ -14,15 +14,17 @@ class CoderAgent:
 
     def __init__(
         self,
-        model_name: str = Config.CODER_MODEL,
-        think: bool = Config.CODER_THINK,
-    ):
+        model_name: str | None = None,
+        think: bool | None = None,
+        provider: str | None = None,
+    ) -> None:
         """
-        Initializes the CoderAgent with a specified model and thinking mode.
+        Initializes the CoderAgent with a specified provider, model, and thinking mode.
         """
-        self.model_name = model_name
-        self.think = think
-        self.llm = AgentFactory.create_agent()
+        self.provider = Config.resolve_provider(provider)
+        self.model_name = model_name or Config.get_stage_model(self.provider, "coder")
+        self.think = Config.CODER_THINK if think is None else think
+        self.llm = AgentFactory.create_agent(self.provider)
 
     def generate_latex(
         self,
@@ -39,7 +41,7 @@ class CoderAgent:
         mode_label = "thinking ON" if self.think else "thinking OFF"
         print(
             f"👨‍💻 STARTING STAGE 2: {self.model_name} "
-            f"(LaTeX Generation | {mode_label})"
+            f"({self.provider} | LaTeX Generation | {mode_label})"
         )
         print(f"Preparing {self.model_name} for LaTeX generation...")
 
@@ -59,13 +61,14 @@ class CoderAgent:
         )
 
         print(f"\n✅ {self.model_name} LaTeX generation completed.")
-        if keep_alive in (0, 0.0, "0", "0s"):
-            print(f"\n🧹 {self.model_name} removed from RAM. Process Finished.")
-        else:
-            print(
-                f"\n♨️ {self.model_name} kept warm in RAM "
-                f"(keep_alive={keep_alive}). Process Finished."
-            )
+        if self.provider == "ollama":
+            if keep_alive in (0, 0.0, "0", "0s"):
+                print(f"\n🧹 {self.model_name} removed from RAM. Process Finished.")
+            else:
+                print(
+                    f"\n♨️ {self.model_name} kept warm in RAM "
+                    f"(keep_alive={keep_alive}). Process Finished."
+                )
 
         return final_latex
 
@@ -85,7 +88,8 @@ class CoderAgent:
         """
         mode_label = "thinking ON" if self.think else "thinking OFF"
         print(
-            f"🛠️ STARTING LATEX REPAIR: {self.model_name} ({mode_label})"
+            f"🛠️ STARTING LATEX REPAIR: {self.model_name} "
+            f"({self.provider} | {mode_label})"
         )
 
         prompt = get_coder_retry_prompt(
