@@ -383,9 +383,11 @@ class DocumentStudioService:
         active_strategy = resolution.strategy
         active_language = resolution.resolved_language
         resolved_role = resolve_role(req.role, active_strategy)
-        strategy_context = format_strategy_context_block(resolution)
         target_doc: DocumentType = (
             "cover_letter" if req.document_mode == "cover_letter" else req.document_type
+        )
+        strategy_context = format_strategy_context_block(
+            resolution, document_type=target_doc
         )
         exemplar_block = build_exemplar_block(
             target_doc, active_language, query, corpus
@@ -628,7 +630,9 @@ class DocumentStudioService:
         active_strategy = ctx.resolution.strategy
         active_language = ctx.resolution.resolved_language
         strategy_schema = to_strategy_schema(ctx.resolution)
-        strategy_context = format_strategy_context_block(ctx.resolution)
+        strategy_context = format_strategy_context_block(
+            ctx.resolution, document_type=doc_type
+        )
 
         lang_tag = active_language.upper()
         yield format_sse_event(
@@ -640,7 +644,6 @@ class DocumentStudioService:
                 "message": f"Running Reasoner for {doc_label} ({lang_tag})...",
             },
         )
-        doc_jd = ctx.base_job_description
         exemplar_block = build_exemplar_block(
             doc_type,
             active_language,
@@ -653,12 +656,22 @@ class DocumentStudioService:
             ),
             ctx.corpus,
         )
+        doc_strategy_sections = [strategy_context]
         if exemplar_block:
-            doc_jd = f"{doc_jd}\n\n{exemplar_block}"
+            doc_strategy_sections.append(exemplar_block)
+        doc_jd = build_job_description(
+            ctx.resolved_role,
+            ctx.req.company,
+            ctx.req.country,
+            ctx.req.job_description,
+            strategy_context="\n\n".join(doc_strategy_sections),
+        )
         if doc_type == "cover_letter" and progress.resume_blueprint:
             doc_jd = (
                 f"{doc_jd}\n\n"
-                "Aligned Resume Blueprint (keep highlights consistent):\n"
+                "Reference Resume Blueprint (do NOT copy its resume structure — use "
+                "strictly to keep project names, dates, and metrics consistent in "
+                "your Cover Letter narrative):\n"
                 f"{progress.resume_blueprint}"
             )
 

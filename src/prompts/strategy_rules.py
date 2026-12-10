@@ -159,7 +159,17 @@ LINGUISTIC & FORMATTING DIRECTIVES:
 
 8. Markdown to LaTeX Emphasis: Translate Markdown emphasis into LaTeX: use '*word*' for bold ('\textbf{word}') and '**word**' for italic ('\textit{word}'). Never print raw asterisks."""
 
-COVER_LETTER_STRATEGY = r"""LINGUISTIC & FORMATTING DIRECTIVES:
+COVER_LETTER_STRATEGY = r"""Strategy Rules for Cover Letters:
+1. Narrative Architecture (Strict 1-Page Prose, 4–5 Paragraphs): Write a cohesive, persuasive business letter — NEVER a bulleted resume, skills catalog, or tagged CV entry list. Do NOT use `[TARGET MATCH]` or `[SECONDARY ENTRY]` tags.
+2. Recipient & Header Alignment: Match the centered black candidate name + crimson horizontal divider (`\textcolor{primary}{\hrule}`), address the specific hiring team/department and local office city/country from the posting, and use localized formal salutations (`Dear Hiring Team,` [EN] | `Madame, Monsieur,` [FR] | `Prezada equipe de recrutamento,` [PT-BR]).
+3. Paragraph Blueprint:
+ - Paragraph 1 (Opening Hook & Positioning): Name the exact target role (and Job ID if present), establish the candidate's Franco-Brazilian double-degree positioning (CentraleSupélec + UFRGS), relevant milestone/GPA, language fluency, work authorization, and exact availability window.
+ - Paragraph 2 (Core Technical Proof): Connect 2–3 specific, verified candidate projects or experiences (with concrete metrics from the database) directly to the employer's technical stack, domain problems, and web-researched engineering themes — explaining how the work transfers rather than recapping resume bullets.
+ - Paragraph 3 (Collaboration, Communication & Delivery): Demonstrate explaining technical trade-offs to diverse audiences, cross-functional execution, client/panel delivery, or mentoring calibrated to the employer archetype.
+ - Paragraph 4 (Company-Specific Motivation & Closing): Ground motivation in concrete employer products, platforms, research initiatives, or stated principles (never generic flattery), close with a concise forward-looking call to action, localized formal sign-off, and `\includegraphics[height=1.4cm]{Signature.pdf}`.
+4. Resume Consistency Without Duplication: When an aligned resume blueprint is provided, keep dates, metrics, and project names strictly consistent, but develop the narrative "why" and technical trade-offs in persuasive prose instead of repeating resume sections.
+
+LINGUISTIC & FORMATTING DIRECTIVES:
 1. Length Constraint: STRICTLY fit on 1-page. NEVER include a profile photograph (`ProfilePhoto.jpg` or `ProfilePhoto_light.jpg`) anywhere in a cover letter; use `Signature.pdf` solely for the closing signature when applicable. Include PDF metadata sanitization (`\pdfinfoomitdate=1`, `\pdfsuppressptexinfo=-1`, `\ifdefined\pdftrailerid\pdftrailerid{}\fi`, `\hypersetup{pdftitle={...}, pdfauthor={...}, pdfcreator={}, pdfproducer={}}`).
 2. Portuguese (PT-BR): Strictly use 1st-person past tense active verbs.
 3. French (FR): Enforce perfect elision (e.g., "d'apprentissage", never "de apprentissage").

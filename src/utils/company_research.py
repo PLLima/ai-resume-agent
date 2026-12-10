@@ -522,26 +522,47 @@ def get_employer_evaluation_lens(company_type: CompanyType) -> str:
     return _EVALUATION_LENS_BY_TYPE.get(company_type, _EVALUATION_LENS_BY_TYPE["unknown"])
 
 
-def format_strategy_context_block(resolution: StrategyResolution) -> str:
-    """Build an explicit instruction header injecting standard, rubric, and web context."""
-    standard_label = (
-        "ANGLO-SAXON STANDARD (strictly NO profile photo, NO Interests section, "
-        "use \\small and metric density)"
-        if resolution.cultural_standard == "anglo_saxon"
-        else "CONTINENTAL STANDARD (include circular profile photo on resumes, "
-        "mandatory Interests section, use \\footnotesize and 1-flagship budget)"
-    )
+def format_strategy_context_block(
+    resolution: StrategyResolution,
+    *,
+    document_type: str = "resume",
+) -> str:
+    """Build an explicit instruction header injecting standard/register, rubric, and web context."""
     origin_suffix = (
         f" (Origin: {resolution.origin_country})" if resolution.origin_country else ""
     )
-    lines = [
-        f"Resolved Strategy Tier: {resolution.strategy}",
-        f"Resolved Target Language: {resolution.resolved_language}",
-        f"Resolved Geographical Standard: {standard_label}",
-        f"Employer Profile: {resolution.company_type}{origin_suffix}",
-        f"Employer Evaluation Lens: {get_employer_evaluation_lens(resolution.company_type)}",
-        f"Strategy Rationale: {resolution.rationale}",
-    ]
+    if document_type == "cover_letter":
+        register_label = (
+            "ANGLO-SAXON FORMAL REGISTER (direct, metric-driven, concise business prose; "
+            "strictly NO profile photo, NO resume sections, closing Signature.pdf)"
+            if resolution.cultural_standard == "anglo_saxon"
+            else "CONTINENTAL FORMAL REGISTER (structured European/Brazilian formal letter prose; "
+            "strictly NO profile photo, NO resume sections, closing Signature.pdf)"
+        )
+        lines = [
+            "Document Type: Cover Letter (strictly 1-page narrative letter — NEVER a resume)",
+            f"Resolved Target Language: {resolution.resolved_language}",
+            f"Resolved Cultural Register: {register_label}",
+            f"Employer Profile: {resolution.company_type}{origin_suffix}",
+            f"Employer Evaluation Lens: {get_employer_evaluation_lens(resolution.company_type)}",
+            f"Strategy Rationale: {resolution.rationale}",
+        ]
+    else:
+        standard_label = (
+            "ANGLO-SAXON STANDARD (strictly NO profile photo, NO Interests section, "
+            "use \\small and metric density)"
+            if resolution.cultural_standard == "anglo_saxon"
+            else "CONTINENTAL STANDARD (include circular profile photo on resumes, "
+            "mandatory Interests section, use \\footnotesize and 1-flagship budget)"
+        )
+        lines = [
+            f"Resolved Strategy Tier: {resolution.strategy}",
+            f"Resolved Target Language: {resolution.resolved_language}",
+            f"Resolved Geographical Standard: {standard_label}",
+            f"Employer Profile: {resolution.company_type}{origin_suffix}",
+            f"Employer Evaluation Lens: {get_employer_evaluation_lens(resolution.company_type)}",
+            f"Strategy Rationale: {resolution.rationale}",
+        ]
     if resolution.company_summary:
         lines.append(f"Company Web Brief: {resolution.company_summary}")
     if resolution.engineering_focus:

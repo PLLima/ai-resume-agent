@@ -259,6 +259,27 @@ class TestStrategyRules(unittest.TestCase):
         )
         self.assertEqual(rendered_reasoner, expected_reasoner)
 
+        reasoner_cl_template = _extract_xml_block(
+            doc_text, "reasoner_cover_letter_prompt"
+        )
+        rendered_cl_reasoner = get_reasoner_prompt(
+            job_description="CL_JD_TEXT",
+            professional_data=sample_prof,
+            strategy="targeted_resume",
+            document_type="cover_letter",
+            target_language="en",
+        )
+        expected_cl_reasoner = (
+            reasoner_cl_template.replace("{job_description}", "CL_JD_TEXT")
+            .replace("{target_language}", "English (en)")
+            .replace("{strategy_rules}", COVER_LETTER_STRATEGY.strip(), 1)
+            .replace(
+                "{professional_data}",
+                json.dumps(sample_prof, ensure_ascii=False, default=str),
+            )
+        )
+        self.assertEqual(rendered_cl_reasoner, expected_cl_reasoner)
+
         retry_template = _extract_xml_block(doc_text, "coder_retry_prompt")
         rendered_retry = get_coder_retry_prompt(
             broken_latex=r"\documentclass{article}",
@@ -453,6 +474,26 @@ class TestPromptGenerators(unittest.TestCase):
             error_feedback="Fix margin",
         )
         self.assertIn(r"\definecolor{primary}{RGB}{165, 39, 51}", retry_prompt)
+
+    def test_reasoner_cover_letter_prompt_builds_narrative_blueprint_not_resume(self):
+        """
+        Verify cover_letter Reasoner prompt requests a paragraph-by-paragraph narrative
+        blueprint grounded in employer hooks rather than resume sections or [TARGET MATCH] lists.
+        """
+        prompt = get_reasoner_prompt(
+            job_description="Quantitative Research Risk Analyst at JPMorganChase",
+            professional_data={"name": "Pedro Lima"},
+            strategy="targeted_resume",
+            document_type="cover_letter",
+            target_language="en",
+        )
+        self.assertIn("Cover Letter Narrative Blueprint", prompt)
+        self.assertIn("Paragraph-by-Paragraph Narrative Plan", prompt)
+        self.assertIn("Employer Hooks & Alignment Thesis", prompt)
+        self.assertIn("[Why?](#why", prompt)
+        self.assertIn("NEVER output resume sections", prompt)
+        self.assertIn("NEVER emit `[TARGET MATCH]` or `[SECONDARY ENTRY]` tags", prompt)
+        self.assertNotIn("Which `educations`, `experiences`, `projects`", prompt)
 
 
 if __name__ == "__main__":

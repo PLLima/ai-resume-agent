@@ -235,6 +235,28 @@ class TestCompanyResearchAndStrategy(unittest.TestCase):
         self.assertIn("Employer Evaluation Lens:", block)
         self.assertIn("Company Web Brief: Global cloud provider.", block)
 
+        cl_block = format_strategy_context_block(
+            StrategyResolution(
+                strategy="targeted_resume",
+                cultural_standard="anglo_saxon",
+                resolved_language="en",
+                rationale="US investment bank.",
+                company_profile=CompanyProfile(
+                    company_type="quant_ib",
+                    origin_country="US",
+                    summary="Global investment bank.",
+                    engineering_focus="Athena Python risk platform.",
+                    sources=(),
+                ),
+            ),
+            document_type="cover_letter",
+        )
+        self.assertIn("Document Type: Cover Letter", cl_block)
+        self.assertIn("ANGLO-SAXON FORMAL REGISTER", cl_block)
+        self.assertIn("Signature.pdf", cl_block)
+        self.assertNotIn("Resolved Strategy Tier: targeted_resume", cl_block)
+        self.assertNotIn("Interests section", cl_block)
+
     def test_expanded_archetypes_and_dual_query_engineering_focus(self) -> None:
         """Verify scaleup, consulting (MBB vs EU), research_lab, public_institution, and hooks."""
 

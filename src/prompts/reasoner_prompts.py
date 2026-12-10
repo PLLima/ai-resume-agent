@@ -23,6 +23,27 @@ def get_reasoner_prompt(
     target_language_label = format_target_language(target_language)
     serialized_data = json.dumps(professional_data, ensure_ascii=False, default=str)
 
+    if document_type == "cover_letter":
+        return f"""You are an Executive Career Strategist and Hiring Specialist designing a tailored Cover Letter.
+Target Document Type: Cover Letter (strictly 1-page narrative business letter — NEVER a resume)
+Target Language: {target_language_label}
+Here is the job description and employer context: '{job_description}'.
+
+{strategy_text}
+
+Here is the candidate's professional data (JSON format):
+{serialized_data}
+
+Analyze the candidate's profile against the job description and employer web brief, and produce a structured Cover Letter Narrative Blueprint strictly in {target_language_label}. Output clean Markdown detailing:
+1. **Letter Framing & Recipient Block:** Target role (and Job ID if present), specific hiring team/office address, localized formal salutation, cultural register/tone calibrated to the employer archetype, and concise candidate positioning (double-degree milestones, language fluency, work authorization, and availability window).
+2. **Employer Hooks & Alignment Thesis:** 2 to 4 concrete technical, product, platform, or business hooks drawn from the job description and company web brief, mapped directly to the candidate's core value thesis.
+3. **Paragraph-by-Paragraph Narrative Plan (Paragraphs 1 to 4–5):** For EACH planned paragraph (Opening Hook, Core Technical Proof, Collaboration/Delivery & Breadth, Company-Specific Motivation & Closing), specify:
+ - The core narrative angle and key message.
+ - Which 2 to 3 verified projects, experiences, or coursework facts (with exact metrics from the candidate JSON) will serve as concrete proof points — staying consistent with any reference resume without copying resume bullet structure.
+ - Domain-specific terminology to weave naturally into prose.
+4. **Hover-Tooltip Rationales (Mandatory):** Directly after EACH employer hook and EACH planned paragraph heading/story choice, attach a concise hover-tooltip rationale using standard Markdown link-title syntax: `[Why?](#why "1-2 concise sentences explaining why this hook, story, or wording angle maximizes impact for this employer")`.
+5. **Strict Non-Resume Boundaries:** NEVER output resume sections (`Education`, `Skills & Languages`, `Projects`, `Experience`, `Achievements`), NEVER emit `[TARGET MATCH]` or `[SECONDARY ENTRY]` tags, NEVER include a profile photo or `Interests` section, and write clean Markdown without raw LaTeX math symbols like `$\\rightarrow$` (use `->` or Unicode `→`)."""
+
     return f"""You are an HR Specialist.
 Target Language: {target_language_label}
 Here is the job description: '{job_description}'.

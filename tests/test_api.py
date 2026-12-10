@@ -504,8 +504,16 @@ class TestDocumentStudioAPI(unittest.TestCase):
         # Anglo-Saxon resume automatically excludes profile photo and passes standard context
         self.assertIn("NONE", coder_calls[0].kwargs["profile_photo_filename"])
         self.assertIn("ANGLO-SAXON STANDARD", coder_calls[0].kwargs["filtered_content"])
-        # Cover letter must NEVER receive a profile photo filename and receives historical exemplar
+        # Cover letter must NEVER receive a profile photo filename or resume tier rules
         self.assertIsNone(coder_calls[1].kwargs["profile_photo_filename"])
+        self.assertIn(
+            "Document Type: Cover Letter",
+            coder_calls[1].kwargs["filtered_content"],
+        )
+        self.assertNotIn(
+            "Resolved Strategy Tier: targeted_resume",
+            coder_calls[1].kwargs["filtered_content"],
+        )
         self.assertIn(
             "Historical Approved Cover Letter Exemplar",
             coder_calls[1].kwargs["filtered_content"],
