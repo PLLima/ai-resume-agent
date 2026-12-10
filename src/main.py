@@ -14,10 +14,14 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from src.agents.coder import CoderAgent
 from src.agents.reasoner import ReasonerAgent
+from src.api.pipeline_helpers import format_verified_header_block
 from src.config import Config
 from src.db.client import DatabaseClient
 from src.utils.cloudinary_client import CloudinaryClient
-from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.data_sanitizer import (
+    compact_professional_data_for_llm,
+    sanitize_professional_data,
+)
 from src.utils.github_deploy import GitHubDeployClient
 from src.utils.pdf_compiler import PDFCompiler
 from src.utils.pii_shield import PIIShield
@@ -163,6 +167,15 @@ def main() -> None:
     sanitized_professional_data = sanitize_professional_data(
         professional_data, strategy, target_language=language
     )
+    compacted_professional_data = compact_professional_data_for_llm(
+        sanitized_professional_data, strategy, document_type=document_type
+    )
+    verified_header = format_verified_header_block(
+        sanitized_professional_data,
+        strategy,
+        language,
+        document_type="cover_letter" if document_type == "cover_letter" else "resume",
+    )
 
     target_role = (
         f"{role.replace('-', ' ').title()} at {company.title()} in {country.title()}"
@@ -183,7 +196,7 @@ def main() -> None:
         if active_provider == "gemini"
         else PIIShield()
     )
-    llm_professional_data = pii_shield.mask_data(sanitized_professional_data)
+    llm_professional_data = pii_shield.mask_data(compacted_professional_data)
     llm_job_description = pii_shield.mask_text(job_description)
 
     raw_filtered_content = reasoner.analyze_and_filter(
@@ -195,8 +208,13 @@ def main() -> None:
         keep_alive=reasoner_keep_alive,
     )
 
+    coder_input = (
+        f"{pii_shield.mask_text(verified_header)}\n\n{raw_filtered_content}"
+        if verified_header
+        else raw_filtered_content
+    )
     raw_latex_output = coder.generate_latex(
-        filtered_content=raw_filtered_content,
+        filtered_content=coder_input,
         document_type=document_type,
         strategy=strategy,
         profile_photo_filename=profile_photo,

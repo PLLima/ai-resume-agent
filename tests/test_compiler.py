@@ -12,6 +12,8 @@ from unittest.mock import MagicMock, patch
 from PIL import Image
 
 from src.utils.data_sanitizer import (
+    compact_professional_data_for_llm,
+    normalize_emphasis_markers,
     prune_non_target_languages,
     sanitize_professional_data,
 )
@@ -207,6 +209,111 @@ class TestDataSanitizer(unittest.TestCase):
             target_language="fr",
         )
         self.assertEqual(fallback["title"], {"en": "Engineer"})
+
+    def test_normalize_emphasis_markers_converts_db_single_asterisk_bold(self):
+        """Verify MongoDB *bold* prose spans normalize idempotently to **bold**."""
+        sample = {
+            "contact": {"email": "contact@pllima.com", "github": "github.com/PLLima"},
+            "education": [
+                {
+                    "resumeDescription": {
+                        "en": (
+                            "Grade: *9.808/10.0* (GPA 3.927/4.0). Admitted via "
+                            "*(5 to 8 candidates per available spot)*."
+                        )
+                    }
+                }
+            ],
+            "projects": [
+                {
+                    "briefDescription": {
+                        "en": "Built an *XGBoost* model with **0.18266 Brier Score**."
+                    }
+                }
+            ],
+        }
+        normalized = normalize_emphasis_markers(sample)
+        self.assertEqual(
+            normalized["education"][0]["resumeDescription"]["en"],
+            "Grade: **9.808/10.0** (GPA 3.927/4.0). Admitted via "
+            "**(5 to 8 candidates per available spot)**.",
+        )
+        self.assertEqual(
+            normalized["projects"][0]["briefDescription"]["en"],
+            "Built an **XGBoost** model with **0.18266 Brier Score**.",
+        )
+        # Idempotent on second pass
+        self.assertEqual(normalize_emphasis_markers(normalized), normalized)
+
+    def test_compact_professional_data_resolves_skills_and_scopes_one_page_fields(self):
+        """Verify LLM payload compaction resolves skill ObjectIds and strips unused bloat."""
+        skill_id_cpp = "6a99809a7fc8019f7155bd91"
+        skill_id_soft = "6a99809a7fc8019f7155bd92"
+        rich = {
+            "_id": "prof-1",
+            "name": "Pedro Lima",
+            "skills": [
+                {
+                    "_id": skill_id_cpp,
+                    "category": "hard_skill",
+                    "subCategory": "Languages",
+                    "name": {"en": "C++"},
+                    "metadata": {"displayOrder": 1},
+                },
+                {
+                    "_id": skill_id_soft,
+                    "category": "soft_skill",
+                    "subCategory": "Soft Skills",
+                    "name": {"en": "Teamwork"},
+                },
+            ],
+            "education": [
+                {
+                    "_id": "edu-1",
+                    "institution": {"en": "CentraleSupélec"},
+                    "metadata": {"ongoing": True},
+                    "resumeDescription": {"en": "Awarded *BRAFITEC*."},
+                    "detailedDescription": {"en": ["Long archival bullet."]},
+                },
+                {
+                    "_id": "edu-old",
+                    "institution": {"en": "High School"},
+                    "metadata": {"ongoing": False},
+                    "resumeDescription": {"en": "Old diploma."},
+                },
+            ],
+            "projects": [
+                {
+                    "_id": "proj-1",
+                    "name": {"en": "3D Engine"},
+                    "briefDescription": {"en": "Built in *C++*."},
+                    "detailedDescription": {"en": ["Detailed bullet 1."]},
+                    "techStackRefs": [skill_id_cpp, skill_id_soft],
+                }
+            ],
+            "achievements": [{"_id": "ach-1", "event": {"en": "Hackathon"}}],
+        }
+        san = sanitize_professional_data(rich, "networking_resume", target_language="en")
+        comp = compact_professional_data_for_llm(san, "networking_resume")
+
+        self.assertNotIn("_id", comp)
+        self.assertEqual(comp["skills"], {"Languages": ["C++"], "Soft Skills": ["Teamwork"]})
+        self.assertEqual(len(comp["education"]), 1)
+        self.assertEqual(comp["education"][0]["institution"], "CentraleSupélec")
+        self.assertEqual(comp["education"][0]["resumeDescription"], "Awarded **BRAFITEC**.")
+        self.assertNotIn("detailedDescription", comp["education"][0])
+        self.assertEqual(comp["projects"][0]["techStackRefs"], ["C++", "Teamwork"])
+        self.assertNotIn("detailedDescription", comp["projects"][0])
+        self.assertNotIn("achievements", comp)
+
+        # Targeted resume omits soft skills and retains detailedDescription for TARGET MATCH
+        comp_targeted = compact_professional_data_for_llm(
+            sanitize_professional_data(rich, "targeted_resume", target_language="en"),
+            "targeted_resume",
+        )
+        self.assertEqual(comp_targeted["skills"], {"Languages": ["C++"]})
+        self.assertEqual(comp_targeted["projects"][0]["techStackRefs"], ["C++"])
+        self.assertIn("detailedDescription", comp_targeted["projects"][0])
 
 
 class TestPDFMetadataSanitization(unittest.TestCase):

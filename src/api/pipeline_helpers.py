@@ -10,6 +10,7 @@ import queue
 import threading
 from collections.abc import Iterator
 from dataclasses import dataclass, field
+from datetime import date, datetime
 from typing import Any
 
 from src.agents.coder import CoderAgent
@@ -28,9 +29,13 @@ from src.utils.company_research import (
     format_strategy_context_block,
     normalize_explicit_language,
 )
-from src.utils.data_sanitizer import sanitize_professional_data
+from src.utils.data_sanitizer import (
+    compact_professional_data_for_llm,
+    sanitize_professional_data,
+)
 from src.utils.document_corpus import HistoricalCorpus
 from src.utils.pii_shield import PIIShield
+from src.utils.skill_sorter import normalize_language_code
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +44,159 @@ _DEFAULT_ROLE_BY_STRATEGY: dict[str, str] = {
     "master_cv": "master-curriculum-vitae",
     "generalist_online_resume": "generalist-software-engineer",
 }
+
+_EN_MONTHS: tuple[str, ...] = (
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+)
+_FR_MONTHS: tuple[str, ...] = (
+    "janvier",
+    "février",
+    "mars",
+    "avril",
+    "mai",
+    "juin",
+    "juillet",
+    "août",
+    "septembre",
+    "octobre",
+    "novembre",
+    "décembre",
+)
+_PT_MONTHS: tuple[str, ...] = (
+    "janeiro",
+    "fevereiro",
+    "março",
+    "abril",
+    "maio",
+    "junho",
+    "julho",
+    "agosto",
+    "setembro",
+    "outubro",
+    "novembro",
+    "dezembro",
+)
+
+
+def format_localized_full_date(language: str, target_date: date | None = None) -> str:
+    """Format a full localized letter date (e.g. `December 10, 2026`)."""
+    today = (
+        target_date
+        if target_date is not None
+        else datetime.now().astimezone().date()
+    )
+    norm = normalize_language_code(language)
+    if norm == "fr":
+        day_str = "1er" if today.day == 1 else str(today.day)
+        return f"{day_str} {_FR_MONTHS[today.month - 1]} {today.year}"
+    if norm == "pt-br":
+        return f"{today.day} de {_PT_MONTHS[today.month - 1]} de {today.year}"
+    return f"{_EN_MONTHS[today.month - 1]} {today.day}, {today.year}"
+
+
+def _normalize_https_url(raw: str) -> tuple[str, str]:
+    """Return `(full_https_url, clean_display_label)` for header hyperlinks."""
+    cleaned = raw.strip()
+    if not cleaned:
+        return ("", "")
+    full_url = (
+        cleaned
+        if cleaned.startswith(("https://", "http://"))
+        else f"https://{cleaned.lstrip('/')}"
+    )
+    display = full_url
+    for prefix in ("https://www.", "http://www.", "https://", "http://"):
+        if display.lower().startswith(prefix):
+            prefix_len = len(prefix)
+            display = display[prefix_len:]
+            break
+    display = display.rstrip("/")
+    return (full_url, display)
+
+
+def _extract_localized_str(value: Any, language: str) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        norm = normalize_language_code(language)
+        for key in (norm, norm.split("-", 1)[0], "en"):
+            candidate = value.get(key)
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+        for candidate in value.values():
+            if isinstance(candidate, str) and candidate.strip():
+                return candidate.strip()
+    return ""
+
+
+def format_verified_header_block(
+    sanitized_data: dict[str, Any] | None,
+    strategy: str,
+    language: str,
+    document_type: DocumentType = "resume",
+    current_date: date | None = None,
+) -> str:
+    """
+    Build a canonical verified candidate contact/header block for Stage 2 (Coder)
+    so the LaTeX generator never hallucinates emails, phone numbers, or URLs.
+    """
+    if not isinstance(sanitized_data, dict):
+        return ""
+    name = str(sanitized_data.get("name") or "").strip()
+    location = _extract_localized_str(sanitized_data.get("location"), language)
+    contact = sanitized_data.get("contact")
+    contact_map = contact if isinstance(contact, dict) else {}
+
+    lines = [
+        "Verified Candidate Header Metadata (copy verbatim; NEVER invent or alter contact values):"
+    ]
+    if name:
+        lines.append(f"- Full Name (standard black \\textbf{{...}}): {name}")
+    if location:
+        lines.append(f"- Location: {location}")
+
+    raw_phone = str(contact_map.get("phone") or "").strip()
+    if strategy == "generalist_online_resume":
+        lines.append("- Phone: OMITTED (public online resume — NEVER print any phone number)")
+    elif raw_phone:
+        lines.append(f"- Phone: {raw_phone}")
+
+    raw_email = str(contact_map.get("email") or "").strip()
+    if raw_email:
+        lines.append(
+            f"- Email (MUST wrap as \\href{{mailto:{raw_email}}}{{{raw_email}}}): {raw_email}"
+        )
+
+    for field_key, label in (
+        ("linkedin", "LinkedIn"),
+        ("github", "GitHub"),
+        ("website", "Website"),
+    ):
+        raw_url = str(contact_map.get(field_key) or "").strip()
+        if raw_url:
+            full_url, display = _normalize_https_url(raw_url)
+            lines.append(
+                f"- {label} (MUST wrap as \\href{{{full_url}}}{{{display}}}): {display}"
+            )
+
+    if document_type == "cover_letter":
+        lines.append(
+            f"- Letter Date (use verbatim instead of \\today): "
+            f"{format_localized_full_date(language, current_date)}"
+        )
+
+    return "\n".join(lines) if len(lines) > 1 else ""
 
 
 def format_sse_event(event: str, data: dict[str, Any]) -> str:
@@ -189,6 +347,7 @@ class CandidatePayload:
     sanitized: dict[str, Any]
     pii_shield: PIIShield = field(default_factory=PIIShield)
     prof_id: str | None = None
+    header_block: str = ""
 
 
 @dataclass(frozen=True)
@@ -223,6 +382,12 @@ def build_stream_context(
         if provider == "gemini"
         else PIIShield()
     )
+    header_block = format_verified_header_block(
+        sanitized,
+        resolution.strategy,
+        resolution.resolved_language,
+        document_type="resume",
+    )
     return StreamContext(
         req=req,
         resolution=resolution,
@@ -238,8 +403,20 @@ def build_stream_context(
             sanitized=sanitized,
             pii_shield=pii_shield,
             prof_id=str(raw_prof_id) if raw_prof_id is not None else None,
+            header_block=header_block,
         ),
         corpus=corpus,
+    )
+
+
+def prepare_llm_candidate_data(
+    sanitized: dict[str, Any],
+    strategy: str,
+    document_type: DocumentType,
+) -> dict[str, Any]:
+    """Return a strategy- and document-type-compacted candidate dict for LLM input."""
+    return compact_professional_data_for_llm(
+        sanitized, strategy, document_type=document_type
     )
 
 

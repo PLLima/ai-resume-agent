@@ -20,7 +20,9 @@ from src.api.pipeline_helpers import (
     build_job_description,
     build_stream_context,
     format_sse_event,
+    format_verified_header_block,
     load_historical_corpus,
+    prepare_llm_candidate_data,
     resolve_photo_for_document,
     resolve_photo_for_standard,
     resolve_role,
@@ -174,6 +176,30 @@ class DocumentStudioService:
         if self._coder_factory is not None:
             return self._coder_factory()
         return CoderAgent(provider=provider)
+
+    def _load_stage2_context(
+        self,
+        provider: LLMProviderName,
+        strategy: str,
+        language: str,
+        document_type: DocumentType,
+    ) -> tuple[PIIShield, str]:
+        """Load sanitized candidate data once to build Stage 2 PII shield + verified header."""
+        try:
+            raw_data = self._db_factory().get_professional_data()
+        except Exception as exc:  # noqa: BLE001  # pylint: disable=broad-exception-caught
+            logger.debug("Skipping DB Stage 2 header lookup: %s", exc)
+            return (PIIShield(), "")
+        if not raw_data:
+            return (PIIShield(), "")
+        sanitized = sanitize_professional_data(
+            raw_data, strategy, target_language=language
+        )
+        shield = self._build_pii_shield(provider, sanitized)
+        header_block = format_verified_header_block(
+            sanitized, strategy, language, document_type=document_type
+        )
+        return (shield, header_block)
 
     def _build_pii_shield(
         self,
@@ -407,11 +433,14 @@ class DocumentStudioService:
             professional_data, active_strategy, target_language=active_language
         )
         shield = self._build_pii_shield(active_provider, sanitized)
+        llm_candidate = prepare_llm_candidate_data(
+            sanitized, active_strategy, target_doc
+        )
 
         reasoner = self._create_reasoner(active_provider)
         raw_blueprint = reasoner.analyze_and_filter(
             job_description=shield.mask_text(job_description),
-            professional_data=shield.mask_data(sanitized),
+            professional_data=shield.mask_data(llm_candidate),
             strategy=active_strategy,
             document_type=target_doc,
             target_language=active_language,
@@ -443,18 +472,21 @@ class DocumentStudioService:
         )
         return self._to_compile_response(result)
 
-    def run_stage2_latex(
-        self, req: GenerateLatexRequest
-    ) -> LatexGenerationResponse:
-        """Run Stage 2 (Coder) from a blueprint and optionally compile to PDF."""
+    def _generate_cleaned_stage2_latex(self, req: GenerateLatexRequest) -> str:
+        """Run Stage 2 Coder with verified header metadata and return sanitized LaTeX."""
         active_provider = Config.resolve_provider(req.provider)
-        shield = self._build_pii_shield(active_provider)
+        shield, header_block = self._load_stage2_context(
+            active_provider, req.strategy, req.language, req.document_type
+        )
         coder = self._create_coder(active_provider)
         resolved_photo = resolve_photo_for_standard(
             req.document_type, req.cultural_standard, req.profile_photo
         )
+        coder_input = (
+            f"{header_block}\n\n{req.blueprint}" if header_block else req.blueprint
+        )
         raw_latex = coder.generate_latex(
-            filtered_content=shield.mask_text(req.blueprint),
+            filtered_content=shield.mask_text(coder_input),
             document_type=req.document_type,
             strategy=req.strategy,
             profile_photo_filename=resolved_photo,
@@ -462,25 +494,34 @@ class DocumentStudioService:
             keep_alive=0,
         )
         restored_latex = shield.restore_text(raw_latex)
-        cleaned_latex = self._compiler.strip_latex_metadata(
+        return self._compiler.strip_latex_metadata(
             self._compiler.clean_latex_code(restored_latex)
         )
 
+    def _compile_stage2_request(
+        self, req: GenerateLatexRequest, cleaned_latex: str
+    ) -> CompileResponse:
+        return self.compile_latex(
+            CompileLatexRequest(
+                latex_code=cleaned_latex,
+                document_type=req.document_type,
+                language=req.language,
+                strategy=req.strategy,
+                role=req.role,
+                company=req.company,
+                country=req.country,
+            )
+        )
+
+    def run_stage2_latex(
+        self, req: GenerateLatexRequest
+    ) -> LatexGenerationResponse:
+        """Run Stage 2 (Coder) from a blueprint and optionally compile to PDF."""
+        cleaned_latex = self._generate_cleaned_stage2_latex(req)
         compile_response: CompileResponse | None = None
         if req.compile_pdf:
-            compile_response = self.compile_latex(
-                CompileLatexRequest(
-                    latex_code=cleaned_latex,
-                    document_type=req.document_type,
-                    language=req.language,
-                    strategy=req.strategy,
-                    role=req.role,
-                    company=req.company,
-                    country=req.country,
-                )
-            )
+            compile_response = self._compile_stage2_request(req, cleaned_latex)
             cleaned_latex = compile_response.sanitized_latex
-
         return LatexGenerationResponse(
             latex_code=cleaned_latex,
             compile_result=compile_response,
@@ -501,24 +542,7 @@ class DocumentStudioService:
                     "message": f"Generating LaTeX for {doc_label} ({lang_tag})...",
                 },
             )
-            active_provider = Config.resolve_provider(req.provider)
-            shield = self._build_pii_shield(active_provider)
-            coder = self._create_coder(active_provider)
-            resolved_photo = resolve_photo_for_standard(
-                req.document_type, req.cultural_standard, req.profile_photo
-            )
-            raw_latex = coder.generate_latex(
-                filtered_content=shield.mask_text(req.blueprint),
-                document_type=req.document_type,
-                strategy=req.strategy,
-                profile_photo_filename=resolved_photo,
-                target_language=req.language,
-                keep_alive=0,
-            )
-            restored_latex = shield.restore_text(raw_latex)
-            cleaned_latex = self._compiler.strip_latex_metadata(
-                self._compiler.clean_latex_code(restored_latex)
-            )
+            cleaned_latex = self._generate_cleaned_stage2_latex(req)
             yield format_sse_event(
                 "latex",
                 {
@@ -539,17 +563,7 @@ class DocumentStudioService:
                         "message": f"Compiling {doc_label} ({lang_tag}) PDF with pdflatex...",
                     },
                 )
-                compile_response = self.compile_latex(
-                    CompileLatexRequest(
-                        latex_code=cleaned_latex,
-                        document_type=req.document_type,
-                        language=req.language,
-                        strategy=req.strategy,
-                        role=req.role,
-                        company=req.company,
-                        country=req.country,
-                    )
-                )
+                compile_response = self._compile_stage2_request(req, cleaned_latex)
                 all_succeeded = compile_response.success
                 compiled_payload = compile_response.model_dump()
                 compiled_payload["document_type"] = req.document_type
@@ -676,9 +690,12 @@ class DocumentStudioService:
             )
 
         shield = ctx.candidate.pii_shield
+        llm_candidate = prepare_llm_candidate_data(
+            ctx.candidate.sanitized, active_strategy, doc_type
+        )
         raw_blueprint = models.reasoner.analyze_and_filter(
             job_description=shield.mask_text(doc_jd),
-            professional_data=shield.mask_data(ctx.candidate.sanitized),
+            professional_data=shield.mask_data(llm_candidate),
             strategy=active_strategy,
             document_type=doc_type,
             target_language=active_language,
@@ -713,7 +730,15 @@ class DocumentStudioService:
         photo_for_doc = resolve_photo_for_document(
             doc_type, ctx.resolution, ctx.req.profile_photo
         )
+        header_block = format_verified_header_block(
+            ctx.candidate.sanitized,
+            active_strategy,
+            active_language,
+            document_type=doc_type,
+        )
         coder_sections = [strategy_context]
+        if header_block:
+            coder_sections.append(header_block)
         if doc_type == "cover_letter" and exemplar_block:
             coder_sections.append(exemplar_block)
         coder_sections.append(blueprint)

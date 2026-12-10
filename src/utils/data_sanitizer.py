@@ -42,6 +42,41 @@ _GRANULAR_PARIS_COMMUNES_RE = re.compile(
 
 _FRANCE_SUFFIX_RE = re.compile(r",\s*(france|fran[çc]a)\s*$", re.IGNORECASE)
 
+# MongoDB prose fields store bold spans as single-asterisk `*phrase*` (0 `**` in DB).
+# Normalize to standard Markdown `**phrase**` so Stage 1 Markdown rendering and
+# Stage 2 LaTeX emphasis (`**bold**` -> `\textbf{}`, `*italic*` -> `\textit{}`) align.
+_PROSE_EMPHASIS_FIELDS: frozenset[str] = frozenset(
+    {
+        "resumeDescription",
+        "briefDescription",
+        "detailedDescription",
+        "highlights",
+        "summary",
+        "description",
+    }
+)
+_DB_SINGLE_ASTERISK_BOLD_RE = re.compile(
+    r"(?<!\*)\*(?!\s|\*)([^*\n]+?)(?<!\s)\*(?!\*)"
+)
+_INTERNAL_DB_KEYS: frozenset[str] = frozenset(
+    {
+        "_id",
+        "displayOrder",
+        "showOnWebsite",
+        "priorityScore",
+        "createdAt",
+        "updatedAt",
+        "__v",
+    }
+)
+_SKILL_SUBCATEGORY_ORDER: tuple[str, ...] = (
+    "Languages",
+    "Frameworks & Libraries",
+    "Tools & Environments",
+    "Core Competencies",
+    "Soft Skills",
+)
+
 
 def _is_portuguese_lang(lang: str) -> bool:
     return lang.lower().startswith("pt")
@@ -163,6 +198,295 @@ def _sanitize_localized_value(
     return loc
 
 
+def _normalize_single_asterisk_bold(text: str) -> str:
+    """Convert MongoDB `*phrase*` bold markers into standard Markdown `**phrase**`."""
+    return _DB_SINGLE_ASTERISK_BOLD_RE.sub(r"**\1**", text)
+
+
+def _normalize_prose_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _normalize_single_asterisk_bold(value)
+    if isinstance(value, list):
+        return [_normalize_prose_value(item) for item in value]
+    if isinstance(value, dict):
+        return {k: _normalize_prose_value(v) for k, v in value.items()}
+    return value
+
+
+def normalize_emphasis_markers(data: Any) -> Any:
+    """
+    Recursively convert MongoDB single-asterisk `*bold*` markers inside prose
+    fields (`resumeDescription`, `briefDescription`, `detailedDescription`,
+    `highlights`, `summary`, `description`) into standard Markdown `**bold**`.
+    Leaves URLs, contact values, skill names, and existing `**bold**` spans untouched.
+    """
+    if isinstance(data, dict):
+        result: dict[str, Any] = {}
+        for key, value in data.items():
+            if key in _PROSE_EMPHASIS_FIELDS:
+                result[key] = _normalize_prose_value(value)
+            else:
+                result[key] = normalize_emphasis_markers(value)
+        return result
+    if isinstance(data, list):
+        return [normalize_emphasis_markers(item) for item in data]
+    return data
+
+
+def _extract_first_str(value: Any) -> str:
+    if isinstance(value, str):
+        return value.strip()
+    if isinstance(value, dict):
+        for v in value.values():
+            if isinstance(v, str) and v.strip():
+                return v.strip()
+    return ""
+
+
+def _strip_internal_keys(node: Any) -> Any:
+    if isinstance(node, dict):
+        cleaned: dict[str, Any] = {}
+        for key, val in node.items():
+            if key in _INTERNAL_DB_KEYS:
+                continue
+            cleaned_val = _strip_internal_keys(val)
+            if key == "metadata" and isinstance(cleaned_val, dict) and not cleaned_val:
+                continue
+            cleaned[key] = cleaned_val
+        return cleaned
+    if isinstance(node, list):
+        return [_strip_internal_keys(item) for item in node]
+    return node
+
+
+def _compact_skills(
+    skills: Any, *, omit_soft_skills: bool
+) -> dict[str, list[str]] | Any:
+    """Group verbose MongoDB skill objects into `{subCategory: [name, ...]}`."""
+    if not isinstance(skills, list) or not skills or not isinstance(skills[0], dict):
+        return skills
+
+    grouped: dict[str, list[str]] = {}
+    for entry in skills:
+        if not isinstance(entry, dict):
+            continue
+        category = str(entry.get("category") or "").strip().lower()
+        if omit_soft_skills and category == "soft_skill":
+            continue
+        sub = str(entry.get("subCategory") or "").strip()
+        if not sub:
+            sub = "Soft Skills" if category == "soft_skill" else "Core Competencies"
+        name = _extract_first_str(entry.get("name"))
+        if not name:
+            continue
+        bucket = grouped.setdefault(sub, [])
+        if name not in bucket:
+            bucket.append(name)
+
+    ordered: dict[str, list[str]] = {}
+    for key in _SKILL_SUBCATEGORY_ORDER:
+        if key in grouped:
+            ordered[key] = grouped[key]
+    for key, values in grouped.items():
+        if key not in ordered:
+            ordered[key] = values
+    return ordered
+
+
+def _is_ongoing_education(item: Any) -> bool:
+    if not isinstance(item, dict):
+        return False
+    meta = item.get("metadata")
+    return isinstance(meta, dict) and meta.get("ongoing") is True
+
+
+def _compact_education(
+    entries: Any, *, one_page_scope: bool
+) -> list[Any] | Any:
+    if not isinstance(entries, list):
+        return entries
+
+    selected = entries
+    if one_page_scope:
+        ongoing = [item for item in entries if _is_ongoing_education(item)]
+        if ongoing:
+            selected = ongoing[:2]
+
+    compacted: list[Any] = []
+    for item in selected:
+        if not isinstance(item, dict):
+            compacted.append(item)
+            continue
+        entry = dict(item)
+        if one_page_scope:
+            entry.pop("detailedDescription", None)
+            entry.pop("highlights", None)
+            entry.pop("briefDescription", None)
+        compacted.append(entry)
+    return compacted
+
+
+def _compact_entries(entries: Any, *, drop_detailed: bool) -> list[Any] | Any:
+    if not isinstance(entries, list):
+        return entries
+    result: list[Any] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            result.append(item)
+            continue
+        entry = dict(item)
+        if drop_detailed:
+            entry.pop("detailedDescription", None)
+        result.append(entry)
+    return result
+
+
+def _build_skill_id_lookup(skills: Any) -> dict[str, tuple[str, str]]:
+    """Map stringified MongoDB skill `_id` to `(category, localized_name)`."""
+    lookup: dict[str, tuple[str, str]] = {}
+    if not isinstance(skills, list):
+        return lookup
+    for entry in skills:
+        if not isinstance(entry, dict):
+            continue
+        raw_id = entry.get("_id")
+        if raw_id is None:
+            continue
+        name = _extract_first_str(entry.get("name"))
+        if not name:
+            continue
+        category = str(entry.get("category") or "").strip().lower()
+        lookup[str(raw_id)] = (category, name)
+    return lookup
+
+
+def _is_hex_object_id(value: str) -> bool:
+    return len(value) == 24 and all(ch in "0123456789abcdefABCDEF" for ch in value)
+
+
+def _resolve_single_ref_list(
+    refs: list[Any],
+    skill_lookup: dict[str, tuple[str, str]],
+    *,
+    omit_soft_skills: bool,
+) -> list[str]:
+    hard: list[str] = []
+    soft: list[str] = []
+    for ref in refs:
+        ref_key = str(ref)
+        if ref_key in skill_lookup:
+            cat, name = skill_lookup[ref_key]
+            if cat == "soft_skill":
+                if not omit_soft_skills and name not in soft:
+                    soft.append(name)
+            elif name not in hard:
+                hard.append(name)
+        elif isinstance(ref, str) and not _is_hex_object_id(ref) and ref not in hard:
+            hard.append(ref)
+    return hard + soft
+
+
+def _resolve_tech_stack_refs(
+    entries: Any,
+    skill_lookup: dict[str, tuple[str, str]],
+    *,
+    omit_soft_skills: bool,
+) -> list[Any] | Any:
+    """Replace opaque MongoDB skill ObjectIds in `techStackRefs` with readable names."""
+    if not isinstance(entries, list) or not skill_lookup:
+        return entries
+    resolved_entries: list[Any] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            resolved_entries.append(item)
+            continue
+        entry = dict(item)
+        refs = entry.get("techStackRefs")
+        if isinstance(refs, list):
+            entry["techStackRefs"] = _resolve_single_ref_list(
+                refs, skill_lookup, omit_soft_skills=omit_soft_skills
+            )
+        resolved_entries.append(entry)
+    return resolved_entries
+
+
+def _unwrap_single_locale_dicts(node: Any) -> Any:
+    """Unwrap single-key `LocalizedString`/`LocalizedArray` dicts (`{'en': v}` -> `v`)."""
+    if _is_localized_mapping(node) and len(node) == 1:
+        return next(iter(node.values()))
+    if isinstance(node, dict):
+        return {k: _unwrap_single_locale_dicts(v) for k, v in node.items()}
+    if isinstance(node, list):
+        return [_unwrap_single_locale_dicts(item) for item in node]
+    return node
+
+
+def compact_professional_data_for_llm(
+    sanitized_data: dict[str, Any],
+    strategy: str,
+    document_type: str = "resume",
+) -> dict[str, Any]:
+    """
+    Build a lossless, strategy-scoped LLM payload from `sanitized_data`.
+
+    Resolves opaque MongoDB skill ObjectIds in `techStackRefs` to readable names,
+    strips internal DB plumbing (`_id`, `displayOrder`, `showOnWebsite`), groups
+    verbose skill entries into `{subCategory: [names]}`, unwraps single-locale
+    dicts, and omits fields unused by 1-page strategies so neither local Ollama
+    context windows nor Reasoner summaries truncate real candidate bullet points.
+    """
+    working: dict[str, Any] = copy.deepcopy(sanitized_data)
+    is_cover_letter = document_type == "cover_letter"
+    is_master = not is_cover_letter and strategy == "master_cv"
+    is_one_page_resume = not is_cover_letter and not is_master
+    omit_soft = (
+        strategy in {"targeted_resume", "generalist_online_resume"} or is_cover_letter
+    )
+
+    skill_lookup = _build_skill_id_lookup(working.get("skills"))
+    for section in ("projects", "experiences", "volunteering"):
+        if section in working:
+            working[section] = _resolve_tech_stack_refs(
+                working[section], skill_lookup, omit_soft_skills=omit_soft
+            )
+
+    compacted: dict[str, Any] = _strip_internal_keys(working)
+
+    if "skills" in compacted:
+        compacted["skills"] = _compact_skills(
+            compacted["skills"], omit_soft_skills=omit_soft
+        )
+
+    if "education" in compacted and (is_one_page_resume or is_cover_letter):
+        compacted["education"] = _compact_education(
+            compacted["education"], one_page_scope=True
+        )
+
+    drop_detailed = not is_cover_letter and strategy in {
+        "generalist_online_resume",
+        "networking_resume",
+    }
+    if drop_detailed:
+        if "projects" in compacted:
+            compacted["projects"] = _compact_entries(
+                compacted["projects"], drop_detailed=True
+            )
+        if "experiences" in compacted:
+            compacted["experiences"] = _compact_entries(
+                compacted["experiences"], drop_detailed=True
+            )
+        compacted.pop("volunteering", None)
+        if strategy == "networking_resume":
+            compacted.pop("achievements", None)
+
+    if is_cover_letter:
+        compacted.pop("volunteering", None)
+        compacted.pop("interests", None)
+        compacted.pop("i18n_strings", None)
+
+    return _unwrap_single_locale_dicts(compacted)
+
+
 def sanitize_professional_data(
     professional_data: dict[str, Any],
     strategy: str,
@@ -233,4 +557,4 @@ def sanitize_professional_data(
     if target_language and prune_other_languages:
         sanitized = prune_non_target_languages(sanitized, target_language)
 
-    return sanitized
+    return normalize_emphasis_markers(sanitized)

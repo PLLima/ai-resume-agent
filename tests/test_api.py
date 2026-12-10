@@ -9,13 +9,17 @@ import tempfile
 import time
 import unittest
 from collections.abc import Iterator
+from datetime import date
 from typing import Any
 from unittest.mock import MagicMock
 
 from fastapi.testclient import TestClient
 
 from src.api.app import create_app
-from src.api.pipeline_helpers import stream_with_keepalive
+from src.api.pipeline_helpers import (
+    format_verified_header_block,
+    stream_with_keepalive,
+)
 from src.api.service import DocumentStudioService
 from src.config import Config
 from src.utils.cloudinary_client import CloudinaryUploadResult
@@ -279,14 +283,12 @@ class TestDocumentStudioAPI(unittest.TestCase):
             "Full stack & embedded Linux internship.", bp_body["job_description_used"]
         )
 
-        # Phone must be stripped and non-French locales pruned before Reasoner sees data
+        # Phone must be stripped and non-French locales pruned/unwrapped before Reasoner sees data
         passed_prof = self.mock_reasoner.analyze_and_filter.call_args.kwargs[
             "professional_data"
         ]
         self.assertNotIn("phone", passed_prof["contact"])
-        self.assertEqual(
-            passed_prof["location"], {"fr": "Région parisienne, France"}
-        )
+        self.assertEqual(passed_prof["location"], "Région parisienne, France")
 
         latex_resp = self.client.post(
             "/api/pipeline/latex",
@@ -743,6 +745,59 @@ class TestDocumentStudioAPI(unittest.TestCase):
             "http://localhost:5173",
         )
         self.assertIn("RuntimeError: Upstream quota hit", resp.json()["detail"])
+
+    def test_stage2_injects_verified_candidate_header_and_respects_public_phone_privacy(
+        self,
+    ) -> None:
+        """Verify Stage 2 Coder always receives verified contact/header metadata."""
+        self.mock_db.get_professional_data.return_value = {
+            "_id": "prof-1",
+            "name": "Pedro Lubaszewski Lima",
+            "location": {"en": "Paris Area, France", "fr": "Région parisienne, France"},
+            "contact": {
+                "phone": "+33 06 72 43 46 11",
+                "email": "contact@pllima.com",
+                "linkedin": "linkedin.com/in/pedro-lubaszewski",
+                "github": "github.com/PLLima",
+                "website": "pllima.com",
+            },
+        }
+        resp = self.client.post(
+            "/api/pipeline/latex",
+            json={
+                "blueprint": "Cover letter narrative blueprint",
+                "document_type": "cover_letter",
+                "language": "en",
+                "strategy": "targeted_resume",
+                "compile_pdf": True,
+                "provider": "ollama",
+            },
+        )
+        self.assertEqual(resp.status_code, 200)
+        coder_payload = self.mock_coder.generate_latex.call_args.kwargs["filtered_content"]
+        self.assertIn(r"\href{mailto:contact@pllima.com}{contact@pllima.com}", coder_payload)
+        self.assertIn("https://linkedin.com/in/pedro-lubaszewski", coder_payload)
+        self.assertIn("https://github.com/PLLima", coder_payload)
+        self.assertIn("https://pllima.com", coder_payload)
+        self.assertIn("Letter Date", coder_payload)
+
+        # Public generalist header omits phone completely
+        public_header = format_verified_header_block(
+            {
+                "name": "Pedro Lubaszewski Lima",
+                "location": {"fr": "Région parisienne, France"},
+                "contact": {
+                    "email": "contact@pllima.com",
+                    "github": "github.com/PLLima",
+                },
+            },
+            strategy="generalist_online_resume",
+            language="fr",
+            document_type="cover_letter",
+            current_date=date(2026, 12, 10),
+        )
+        self.assertIn("OMITTED", public_header)
+        self.assertIn("10 décembre 2026", public_header)
 
 
 if __name__ == "__main__":
